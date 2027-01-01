@@ -1,0 +1,823 @@
+namespace bloc
+
+@derive(Copy, Eq, Show)
+pub struct Count {
+    pub code: u32 = 0u32,
+    pub comment: u32 = 0u32,
+    pub blank: u32 = 0u32,
+    pub lines: u32 = 0u32,
+    pub bytes: u64 = 0u64,
+}
+
+pub fn Count.zero() -> Count {
+    Count { code: 0u32, comment: 0u32, blank: 0u32, lines: 0u32, bytes: 0u64 }
+}
+
+@inline
+@overflow(wrap)
+pub fn Count.merge(mut c: Count, o: Count) {
+    c.code += o.code
+    c.comment += o.comment
+    c.blank += o.blank
+    c.lines += o.lines
+    c.bytes += o.bytes
+}
+
+@derive(Copy, Eq)
+pub struct LangTotal {
+    pub files: u32 = 0u32,
+    pub count: Count = Count {},
+}
+
+pub fn LangTotal.zero() -> LangTotal {
+    LangTotal { files: 0u32, count: Count.zero() }
+}
+
+pub struct FileCount {
+    pub path: str,
+    pub lang_slot: u64,
+    pub count: Count,
+}
+
+priv const NO_POS: u64 = 0xFFFFFFFFFFFFFFFFu64
+
+@inline
+priv fn is_ascii_ws(b: u8) -> bool {
+    b == 32u8 || (b >= 9u8 && b <= 13u8)
+}
+
+@inline
+@overflow(wrap)
+priv fn skip_ws_left(data: [u8], start: u64, end: u64) -> u64 {
+    let i: u64 = start
+    while i < end {
+        let b: u8 = data[i]
+        if b < 128u8 {
+            if is_ascii_ws(b) { i += 1u64 } else { return i }
+        } else {
+            let (cp, step) = decode_utf8_at(data, i, end)
+            if is_unicode_ws(cp) { i += step } else { return i }
+        }
+    }
+    i
+}
+
+@overflow(wrap)
+priv fn decode_utf8_at(data: [u8], i: u64, end: u64) -> (u32, u64) {
+    let b0: u8 = data[i]
+    if b0 < 0x80u8 { return (b0.to_u32(), 1u64) }
+    if (b0 & 0xE0u8) == 0xC0u8 && i + 1u64 < end {
+        let cp: u32 = ((b0 & 0x1Fu8).to_u32() << 6u32) | (data[i + 1u64] & 0x3Fu8).to_u32()
+        return (cp, 2u64)
+    }
+    if (b0 & 0xF0u8) == 0xE0u8 && i + 2u64 < end {
+        let cp: u32 = ((b0 & 0x0Fu8).to_u32() << 12u32)
+            | ((data[i + 1u64] & 0x3Fu8).to_u32() << 6u32)
+            | (data[i + 2u64] & 0x3Fu8).to_u32()
+        return (cp, 3u64)
+    }
+    if (b0 & 0xF8u8) == 0xF0u8 && i + 3u64 < end {
+        let cp: u32 = ((b0 & 0x07u8).to_u32() << 18u32)
+            | ((data[i + 1u64] & 0x3Fu8).to_u32() << 12u32)
+            | ((data[i + 2u64] & 0x3Fu8).to_u32() << 6u32)
+            | (data[i + 3u64] & 0x3Fu8).to_u32()
+        return (cp, 4u64)
+    }
+    (0u32, 1u64)
+}
+
+priv fn is_unicode_ws(cp: u32) -> bool {
+    cp == 0x0085u32
+        || cp == 0x00A0u32
+        || cp == 0x1680u32
+        || (cp >= 0x2000u32 && cp <= 0x200Au32)
+        || cp == 0x2028u32
+        || cp == 0x2029u32
+        || cp == 0x202Fu32
+        || cp == 0x205Fu32
+        || cp == 0x3000u32
+}
+
+@inline
+@overflow(wrap)
+priv fn starts_with_bytes(data: [u8], pos: u64, end: u64, pat: [u8]) -> bool {
+    let plen: u64 = pat.len
+    if pos + plen > end { return false }
+    if plen == 1u64 { return data[pos] == pat[0u64] }
+    if plen == 2u64 { return data[pos] == pat[0u64] && data[pos + 1u64] == pat[1u64] }
+    let i: u64 = 0u64
+    while i < plen {
+        if data[pos + i] != pat[i] { return false }
+        i += 1u64
+    }
+    true
+}
+
+/// Shared 64-byte SIMD block load (pads past EOF with spaces so trailing lanes are whitespace).
+@inline
+@overflow(wrap)
+priv fn load_block64(data: [u8], b: u64, n: u64, v_sp: simd<u8, 32>) -> (simd<u8, 32>, simd<u8, 32>) {
+    if b + 64u64 <= n {
+        return (std.simd.u8x32.load(data, b), std.simd.u8x32.load(data, b + 32u64))
+    }
+    let v0: simd<u8, 32> = std.simd.u8x32.load_tail(data, b, 32u8)
+    let v1: simd<u8, 32> = if b + 32u64 <= n { std.simd.u8x32.load_tail(data, b + 32u64, 32u8) } else { v_sp }
+    (v0, v1)
+}
+
+/// Extract `(nl, nw, hi, nul)` bitmasks from a 64-byte block.
+@inline
+@overflow(wrap)
+priv fn block_masks(
+    v0: simd<u8, 32>, v1: simd<u8, 32>, v_nl: simd<u8, 32>, v_sp: simd<u8, 32>, v_zero: simd<u8, 32>,
+) -> (u64, u64, u32, u32) {
+    let nl: u64 = (v0 == v_nl).bitmask().to_u64() | ((v1 == v_nl).bitmask().to_u64() << 32u64)
+    let ws0: u32 = std.simd.u8x32.in_range(v0, 9u8, 13u8).bitmask() | (v0 == v_sp).bitmask()
+    let ws1: u32 = std.simd.u8x32.in_range(v1, 9u8, 13u8).bitmask() | (v1 == v_sp).bitmask()
+    let nw: u64 = (ws0.to_u64() | (ws1.to_u64() << 32u64)) ^ 0xFFFFFFFFFFFFFFFFu64
+    let hi: u32 = std.simd.u8x32.in_range(v0, 128u8, 255u8).bitmask()
+        | std.simd.u8x32.in_range(v1, 128u8, 255u8).bitmask()
+    let nul: u32 = (v0 == v_zero).bitmask() | (v1 == v_zero).bitmask()
+    (nl, nw, hi, nul)
+}
+
+/// Count `(added_lines, added_blank, new_line_start, new_ls)` for an ASCII block with no comments.
+@inline
+@overflow(wrap)
+priv fn scan_ascii_no_comment_block(nl: u64, nw: u64, ls: u64, b: u64) -> (u32, u32, u64, u64) {
+    let live: u64 = 0xFFFFFFFFFFFFFFFFu64
+    let rem: u64 = nl
+    let prev_has_nw: bool = ls != NO_POS
+    let added_lines: u32 = 0u32
+    let added_blank: u32 = 0u32
+    let last_t: u64 = 0u64
+    while rem != 0u64 {
+        let t: u64 = rem.trailing_zeros()
+        let below: u64 = (1u64 << t) - 1u64
+        added_lines += 1u32
+        if !prev_has_nw && (nw & live & below) == 0u64 {
+            added_blank += 1u32
+        }
+        prev_has_nw = false
+        last_t = t
+        live = (below | (1u64 << t)) ^ 0xFFFFFFFFFFFFFFFFu64
+        rem = rem & (rem - 1u64)
+    }
+    let m: u64 = nw & live
+    let next_ls: u64 = if m != 0u64 { b + m.trailing_zeros() } else { NO_POS }
+    (added_lines, added_blank, b + last_t + 1u64, next_ls)
+}
+
+/// Dedicated C-style multiline line scanner (`/*`, `*/`, scalar `depth`, string-literal aware).
+@cold
+@overflow(wrap)
+priv fn scan_c_multiline(data: [u8], ls: u64, nl: u64, depth_in: u32) -> (bool, u32) {
+    let line_len: u64 = nl - ls
+    let has_non_ascii: bool = std.bytes.find_non_ascii(data, ls, nl) < nl
+    let pos: u64 = 0u64
+    let found_code: bool = false
+    let depth: u32 = depth_in
+    let in_str: bool = false
+
+    while pos < line_len {
+        if has_non_ascii {
+            let rem: u64 = line_len - pos
+            let lim: u64 = if 3u64 < rem { 3u64 } else { rem }
+            let j: u64 = 0u64
+            let bad_boundary: bool = false
+            while j < lim {
+                if (data[ls + pos + j] & 0xC0u8) == 0x80u8 {
+                    bad_boundary = true
+                    break
+                }
+                j += 1u64
+            }
+            if bad_boundary {
+                pos += 1u64
+                continue
+            }
+        }
+
+        if depth == 0u32 {
+            let ch: u8 = data[ls + pos]
+            if in_str {
+                found_code = true
+                if ch == 92u8 && pos + 1u64 < line_len {
+                    pos += 2u64
+                    continue
+                }
+                if ch == 34u8 {
+                    in_str = false
+                }
+                pos += 1u64
+                continue
+            }
+            if ch == 34u8 {
+                in_str = true
+                found_code = true
+                pos += 1u64
+                continue
+            }
+            if ch == 47u8 && pos + 1u64 < line_len && data[ls + pos + 1u64] == 47u8 {
+                break
+            }
+        }
+
+        if pos + 2u64 <= line_len && data[ls + pos] == 47u8 && data[ls + pos + 1u64] == 42u8 {
+            pos += 3u64
+            depth += 1u32
+            continue
+        }
+
+        if depth > 0u32 {
+            if pos + 2u64 <= line_len && data[ls + pos] == 42u8 && data[ls + pos + 1u64] == 47u8 {
+                depth -= 1u32
+                pos += 2u64
+            }
+        } else if pos < line_len {
+            let ch: u8 = data[ls + pos]
+            if ch < 128u8 {
+                if !is_ascii_ws(ch) { found_code = true }
+            } else {
+                let (cp, _step) = decode_utf8_at(data, ls + pos, nl)
+                if !is_unicode_ws(cp) { found_code = true }
+            }
+        }
+        pos += 1u64
+    }
+    (found_code, depth)
+}
+
+/// Classify one non-empty C-style line: returns `(0=blank, 1=comment, 2=code, new_depth)`.
+@inline
+@overflow(wrap)
+priv fn classify_c_line(data: [u8], ls_in: u64, e: u64, has_star: bool, depth: u32) -> (u8, u32) {
+    let ls: u64 = if data[ls_in] >= 128u8 { skip_ws_left(data, ls_in, e) } else { ls_in }
+    if ls == e { return (0u8, depth) }
+    if depth == 0u32 {
+        if data[ls] == 47u8 && ls + 1u64 < e && data[ls + 1u64] == 47u8 {
+            return (1u8, 0u32)
+        }
+        if !has_star { return (2u8, 0u32) }
+        if std.bytes.find(data, ls, e, b"/*") == e && std.bytes.find(data, ls, e, b"*/") == e {
+            return (2u8, 0u32)
+        }
+    }
+    let (is_code, new_d) = scan_c_multiline(data, ls, e, depth)
+    (if is_code { 2u8 } else { 1u8 }, new_d)
+}
+
+/// Dedicated ultra-fast SIMD scanner for C-style languages (`//`, `/*`, `*/`).
+@overflow(wrap)
+priv fn count_c_style(data: [u8]) -> (Count, bool, bool) {
+    let n: u64 = data.len
+    let v_nl: simd<u8, 32> = std.simd.u8x32.splat(10u8)
+    let v_sp: simd<u8, 32> = std.simd.u8x32.splat(32u8)
+    let v_zero: simd<u8, 32> = std.simd.u8x32.splat(0u8)
+    let v_star: simd<u8, 32> = std.simd.u8x32.splat(42u8)
+    let v_slash: simd<u8, 32> = std.simd.u8x32.splat(47u8)
+
+    let lines: u32 = 0u32
+    let blank: u32 = 0u32
+    let comment: u32 = 0u32
+    let depth: u32 = 0u32
+    let line_start: u64 = 0u64
+    let ls: u64 = NO_POS
+    let has_star: bool = false
+    let any_hi: u32 = 0u32
+    let any_nul: u32 = 0u32
+
+    let b: u64 = 0u64
+    while b < n {
+        let (v0, v1) = load_block64(data, b, n, v_sp)
+        let (nl, nw, hi, nul) = block_masks(v0, v1, v_nl, v_sp, v_zero)
+        let st: u64 = (v0 == v_star).bitmask().to_u64() | ((v1 == v_star).bitmask().to_u64() << 32u64)
+        let sl: u64 = (v0 == v_slash).bitmask().to_u64() | ((v1 == v_slash).bitmask().to_u64() << 32u64)
+        any_hi = any_hi | hi
+        any_nul = any_nul | nul
+
+        if nl == 0u64 {
+            if ls == NO_POS && nw != 0u64 { ls = b + nw.trailing_zeros() }
+            if !has_star && st != 0u64 { has_star = true }
+            b += 64u64
+            continue
+        }
+
+        if depth == 0u32 && st == 0u64 && sl == 0u64 && hi == 0u32 && !has_star && (ls == NO_POS || data[ls] != 47u8) {
+            let (dl, db, next_start, next_ls) = scan_ascii_no_comment_block(nl, nw, ls, b)
+            lines += dl
+            blank += db
+            line_start = next_start
+            ls = next_ls
+            b += 64u64
+            continue
+        }
+
+        let live: u64 = 0xFFFFFFFFFFFFFFFFu64
+        let rem: u64 = nl
+        while rem != 0u64 {
+            let t: u64 = rem.trailing_zeros()
+            let below: u64 = (1u64 << t) - 1u64
+            let seg: u64 = live & below
+            if ls == NO_POS {
+                let m: u64 = nw & seg
+                if m != 0u64 { ls = b + m.trailing_zeros() }
+            }
+            if !has_star { has_star = (st & seg) != 0u64 }
+            let e: u64 = b + t
+            lines += 1u32
+            if ls == NO_POS {
+                blank += 1u32
+            } else {
+                let (k, new_d) = classify_c_line(data, ls, e, has_star, depth)
+                depth = new_d
+                if k == 0u8 { blank += 1u32 } else if k == 1u8 { comment += 1u32 }
+            }
+            line_start = e + 1u64
+            ls = NO_POS
+            has_star = false
+            live = (below | (1u64 << t)) ^ 0xFFFFFFFFFFFFFFFFu64
+            rem = rem & (rem - 1u64)
+        }
+        if ls == NO_POS {
+            let m: u64 = nw & live
+            if m != 0u64 { ls = b + m.trailing_zeros() }
+        }
+        if !has_star { has_star = (st & live) != 0u64 }
+        b += 64u64
+    }
+
+    if line_start < n {
+        lines += 1u32
+        if ls == NO_POS || ls >= n {
+            blank += 1u32
+        } else {
+            let (k, _d) = classify_c_line(data, ls, n, has_star, depth)
+            if k == 0u8 { blank += 1u32 } else if k == 1u8 { comment += 1u32 }
+        }
+    }
+    (Count { code: lines - blank - comment, comment, blank, lines, bytes: n }, any_hi != 0u32, any_nul != 0u32)
+}
+
+/// Dedicated SIMD scanner for no-comment languages.
+@overflow(wrap)
+priv fn count_no_comments_simd(data: [u8]) -> (Count, bool, bool) {
+    let n: u64 = data.len
+    let v_nl: simd<u8, 32> = std.simd.u8x32.splat(10u8)
+    let v_sp: simd<u8, 32> = std.simd.u8x32.splat(32u8)
+    let v_zero: simd<u8, 32> = std.simd.u8x32.splat(0u8)
+
+    let lines: u32 = 0u32
+    let blank: u32 = 0u32
+    let line_start: u64 = 0u64
+    let ls: u64 = NO_POS
+    let any_hi: u32 = 0u32
+    let any_nul: u32 = 0u32
+
+    let b: u64 = 0u64
+    while b < n {
+        let (v0, v1) = load_block64(data, b, n, v_sp)
+        let (nl, nw, hi, nul) = block_masks(v0, v1, v_nl, v_sp, v_zero)
+        any_hi = any_hi | hi
+        any_nul = any_nul | nul
+
+        if nl == 0u64 {
+            if ls == NO_POS && nw != 0u64 { ls = b + nw.trailing_zeros() }
+            b += 64u64
+            continue
+        }
+
+        if hi == 0u32 && (ls == NO_POS || data[ls] < 128u8) {
+            let (dl, db, next_start, next_ls) = scan_ascii_no_comment_block(nl, nw, ls, b)
+            lines += dl
+            blank += db
+            line_start = next_start
+            ls = next_ls
+            b += 64u64
+            continue
+        }
+
+        let live: u64 = 0xFFFFFFFFFFFFFFFFu64
+        let rem: u64 = nl
+        while rem != 0u64 {
+            let t: u64 = rem.trailing_zeros()
+            let below: u64 = (1u64 << t) - 1u64
+            let seg: u64 = live & below
+            if ls == NO_POS {
+                let m: u64 = nw & seg
+                if m != 0u64 { ls = b + m.trailing_zeros() }
+            }
+            let e: u64 = b + t
+            lines += 1u32
+            if ls == NO_POS || (data[ls] >= 128u8 && skip_ws_left(data, ls, e) == e) {
+                blank += 1u32
+            }
+            line_start = e + 1u64
+            ls = NO_POS
+            live = (below | (1u64 << t)) ^ 0xFFFFFFFFFFFFFFFFu64
+            rem = rem & (rem - 1u64)
+        }
+        if ls == NO_POS {
+            let m: u64 = nw & live
+            if m != 0u64 { ls = b + m.trailing_zeros() }
+        }
+        b += 64u64
+    }
+
+    if line_start < n {
+        lines += 1u32
+        if ls == NO_POS || ls >= n || (data[ls] >= 128u8 && skip_ws_left(data, ls, n) == n) {
+            blank += 1u32
+        }
+    }
+    (Count { code: lines - blank, comment: 0u32, blank, lines, bytes: n }, any_hi != 0u32, any_nul != 0u32)
+}
+
+@inline
+@overflow(wrap)
+priv fn classify_single_1b_line(data: [u8], ls_in: u64, e: u64, marker: u8) -> u8 {
+    let ch: u8 = data[ls_in]
+    if ch == marker { return 1u8 }
+    if ch >= 128u8 {
+        let ls: u64 = skip_ws_left(data, ls_in, e)
+        if ls == e { return 0u8 }
+        if data[ls] == marker { return 1u8 }
+    }
+    2u8
+}
+
+/// Dedicated SIMD scanner for single-byte-comment-only languages.
+@overflow(wrap)
+priv fn count_single_1b_simd(data: [u8], marker: u8) -> (Count, bool, bool) {
+    let n: u64 = data.len
+    let v_nl: simd<u8, 32> = std.simd.u8x32.splat(10u8)
+    let v_sp: simd<u8, 32> = std.simd.u8x32.splat(32u8)
+    let v_zero: simd<u8, 32> = std.simd.u8x32.splat(0u8)
+
+    let lines: u32 = 0u32
+    let blank: u32 = 0u32
+    let comment: u32 = 0u32
+    let line_start: u64 = 0u64
+    let ls: u64 = NO_POS
+    let any_hi: u32 = 0u32
+    let any_nul: u32 = 0u32
+
+    let b: u64 = 0u64
+    while b < n {
+        let (v0, v1) = load_block64(data, b, n, v_sp)
+        let (nl, nw, hi, nul) = block_masks(v0, v1, v_nl, v_sp, v_zero)
+        any_hi = any_hi | hi
+        any_nul = any_nul | nul
+
+        if nl == 0u64 {
+            if ls == NO_POS && nw != 0u64 { ls = b + nw.trailing_zeros() }
+            b += 64u64
+            continue
+        }
+
+        let live: u64 = 0xFFFFFFFFFFFFFFFFu64
+        let rem: u64 = nl
+        while rem != 0u64 {
+            let t: u64 = rem.trailing_zeros()
+            let below: u64 = (1u64 << t) - 1u64
+            let seg: u64 = live & below
+            if ls == NO_POS {
+                let m: u64 = nw & seg
+                if m != 0u64 { ls = b + m.trailing_zeros() }
+            }
+            let e: u64 = b + t
+            lines += 1u32
+            if ls == NO_POS {
+                blank += 1u32
+            } else {
+                let k: u8 = classify_single_1b_line(data, ls, e, marker)
+                if k == 0u8 { blank += 1u32 } else if k == 1u8 { comment += 1u32 }
+            }
+            line_start = e + 1u64
+            ls = NO_POS
+            live = (below | (1u64 << t)) ^ 0xFFFFFFFFFFFFFFFFu64
+            rem = rem & (rem - 1u64)
+        }
+        if ls == NO_POS {
+            let m: u64 = nw & live
+            if m != 0u64 { ls = b + m.trailing_zeros() }
+        }
+        b += 64u64
+    }
+
+    if line_start < n {
+        lines += 1u32
+        if ls == NO_POS || ls >= n {
+            blank += 1u32
+        } else {
+            let k: u8 = classify_single_1b_line(data, ls, n, marker)
+            if k == 0u8 { blank += 1u32 } else if k == 1u8 { comment += 1u32 }
+        }
+    }
+    (Count { code: lines - blank - comment, comment, blank, lines, bytes: n }, any_hi != 0u32, any_nul != 0u32)
+}
+
+@inline
+priv fn cfg_single(cfg: CommentConfig, idx: u8) -> [u8] {
+    match idx {
+        0u8 => cfg.s0,
+        1u8 => cfg.s1,
+        2u8 => cfg.s2,
+        _ => cfg.s3,
+    }
+}
+
+@inline
+priv fn cfg_multi_start(cfg: CommentConfig, idx: u8) -> [u8] {
+    match idx {
+        0u8 => cfg.m0_s,
+        1u8 => cfg.m1_s,
+        2u8 => cfg.m2_s,
+        _ => cfg.m3_s,
+    }
+}
+
+@inline
+priv fn cfg_multi_end(cfg: CommentConfig, idx: u8) -> [u8] {
+    match idx {
+        0u8 => cfg.m0_e,
+        1u8 => cfg.m1_e,
+        2u8 => cfg.m2_e,
+        _ => cfg.m3_e,
+    }
+}
+
+/// Slow-path multiline line scanner (string-literal aware for programming languages).
+@overflow(wrap)
+priv fn scan_multiline_line(
+    data: [u8], ls: u64, nl: u64, cfg: CommentConfig, mut stack: Vec<u8>,
+) -> bool {
+    let line_len: u64 = nl - ls
+    let has_non_ascii: bool = std.bytes.find_non_ascii(data, ls, nl) < nl
+    let pos: u64 = 0u64
+    let found_code: u64 = 0u64
+    let mc: u8 = cfg.multi_count
+    let in_str: bool = false
+
+    while pos < line_len {
+        if cfg.has_dquote_strings && stack.len() == 0u64 {
+            let ch: u8 = data[ls + pos]
+            if in_str {
+                found_code = mc.to_u64()
+                if ch == 92u8 && pos + 1u64 < line_len {
+                    pos += 2u64
+                    continue
+                }
+                if ch == 34u8 { in_str = false }
+                pos += 1u64
+                continue
+            }
+            if ch == 34u8 {
+                in_str = true
+                found_code = mc.to_u64()
+                pos += 1u64
+                continue
+            }
+        }
+
+        let skipped_utf8: bool = false
+        let m: u8 = 0u8
+        while m < mc {
+            let m_start: [u8] = cfg_multi_start(cfg, m)
+            let m_end: [u8] = cfg_multi_end(cfg, m)
+            let start_len: u64 = m_start.len
+            let end_len: u64 = m_end.len
+
+            if has_non_ascii {
+                let max_l: u64 = if start_len > end_len { start_len } else { end_len }
+                let rem: u64 = line_len - pos
+                let lim: u64 = if max_l + 1u64 < rem { max_l + 1u64 } else { rem }
+                let j: u64 = 0u64
+                let bad_boundary: bool = false
+                while j < lim {
+                    if (data[ls + pos + j] & 0xC0u8) == 0x80u8 {
+                        bad_boundary = true
+                        break
+                    }
+                    j += 1u64
+                }
+                if bad_boundary {
+                    pos += 1u64
+                    skipped_utf8 = true
+                    break
+                }
+            }
+
+            if pos + start_len <= line_len && starts_with_bytes(data, ls + pos, nl, m_start) {
+                pos += start_len
+                stack.push(m)
+                m += 1u8
+                continue
+            }
+
+            if stack.len() > 0u64 {
+                let top_idx: u8 = stack[stack.len() - 1u64]
+                let top_end: [u8] = cfg_multi_end(cfg, top_idx)
+                let top_end_len: u64 = top_end.len
+                if pos + top_end_len <= line_len && starts_with_bytes(data, ls + pos, nl, top_end) {
+                    let _ = try { stack.pop()? } catch { NotFound {} => 0u8 }
+                    pos += top_end_len
+                }
+            } else if pos < line_len {
+                let ch: u8 = data[ls + pos]
+                if ch < 128u8 {
+                    if !is_ascii_ws(ch) { found_code += 1u64 }
+                } else {
+                    let (cp, _step) = decode_utf8_at(data, ls + pos, nl)
+                    if !is_unicode_ws(cp) { found_code += 1u64 }
+                }
+            }
+            m += 1u8
+        }
+        if !skipped_utf8 {
+            pos += 1u64
+        }
+    }
+    found_code >= mc.to_u64()
+}
+
+@inline
+@overflow(wrap)
+priv fn line_matches_single_not_multi(data: [u8], ls: u64, nl: u64, cfg: CommentConfig) -> bool {
+    let sc: u8 = cfg.single_count
+    if sc == 0u8 { return false }
+    let k: u8 = 0u8
+    while k < sc {
+        if starts_with_bytes(data, ls, nl, cfg_single(cfg, k)) {
+            let m: u8 = 0u8
+            while m < cfg.multi_count {
+                if starts_with_bytes(data, ls, nl, cfg_multi_start(cfg, m)) {
+                    return false
+                }
+                m += 1u8
+            }
+            return true
+        }
+        k += 1u8
+    }
+    false
+}
+
+@inline
+@overflow(wrap)
+priv fn classify_general_line(
+    data: [u8], ls_in: u64, e: u64, has_trig: bool, cfg: CommentConfig, mut stack: Vec<u8>,
+) -> u8 {
+    let ls: u64 = if data[ls_in] >= 128u8 { skip_ws_left(data, ls_in, e) } else { ls_in }
+    if ls == e { return 0u8 }
+    if stack.len() == 0u64 {
+        let kind: u8 = cfg.fast_kind
+        if kind == 0u8 { return 2u8 }
+        let c: u8 = data[ls]
+        if cfg.single_count > 0u8
+            && (c == cfg.sf0 || c == cfg.sf1 || c == cfg.sf2 || c == cfg.sf3)
+            && line_matches_single_not_multi(data, ls, e, cfg)
+        {
+            return 1u8
+        }
+        if cfg.multi_count == 0u8 { return 2u8 }
+        if kind != 4u8 && !has_trig { return 2u8 }
+        let has_multi: bool = false
+        let m: u8 = 0u8
+        while m < cfg.multi_count {
+            if std.bytes.find(data, ls, e, cfg_multi_start(cfg, m)) < e
+                || std.bytes.find(data, ls, e, cfg_multi_end(cfg, m)) < e
+            {
+                has_multi = true
+                break
+            }
+            m += 1u8
+        }
+        if !has_multi { return 2u8 }
+    }
+    if scan_multiline_line(data, ls, e, cfg, mut stack) { 2u8 } else { 1u8 }
+}
+
+/// General fused SIMD scanner for remaining languages.
+@overflow(wrap)
+priv fn count_general(data: [u8], cfg: CommentConfig) -> (Count, bool, bool) {
+    let n: u64 = data.len
+    let b1: u8 = if cfg.fast_kind == 2u8 || cfg.fast_kind == 3u8 { cfg.fast_b1 } else { 10u8 }
+    let b2: u8 = if cfg.fast_kind == 3u8 { cfg.fast_b2 } else { b1 }
+    let v_nl: simd<u8, 32> = std.simd.u8x32.splat(10u8)
+    let v_sp: simd<u8, 32> = std.simd.u8x32.splat(32u8)
+    let v_zero: simd<u8, 32> = std.simd.u8x32.splat(0u8)
+    let v_t1: simd<u8, 32> = std.simd.u8x32.splat(b1)
+    let v_t2: simd<u8, 32> = std.simd.u8x32.splat(b2)
+    let stack: Vec<u8> = []
+
+    let lines: u32 = 0u32
+    let blank: u32 = 0u32
+    let comment: u32 = 0u32
+    let line_start: u64 = 0u64
+    let ls: u64 = NO_POS
+    let has_trig: bool = false
+    let any_hi: u32 = 0u32
+    let any_nul: u32 = 0u32
+
+    let b: u64 = 0u64
+    while b < n {
+        let (v0, v1) = load_block64(data, b, n, v_sp)
+        let (nl, nw, hi, nul) = block_masks(v0, v1, v_nl, v_sp, v_zero)
+        let tr0: u32 = (v0 == v_t1).bitmask() | (v0 == v_t2).bitmask()
+        let tr1: u32 = (v1 == v_t1).bitmask() | (v1 == v_t2).bitmask()
+        let tr: u64 = tr0.to_u64() | (tr1.to_u64() << 32u64)
+        any_hi = any_hi | hi
+        any_nul = any_nul | nul
+
+        if nl == 0u64 {
+            if ls == NO_POS && nw != 0u64 { ls = b + nw.trailing_zeros() }
+            if !has_trig && tr != 0u64 { has_trig = true }
+            b += 64u64
+            continue
+        }
+
+        let live: u64 = 0xFFFFFFFFFFFFFFFFu64
+        let rem: u64 = nl
+        while rem != 0u64 {
+            let t: u64 = rem.trailing_zeros()
+            let below: u64 = (1u64 << t) - 1u64
+            let seg: u64 = live & below
+            if ls == NO_POS {
+                let m: u64 = nw & seg
+                if m != 0u64 { ls = b + m.trailing_zeros() }
+            }
+            if !has_trig { has_trig = (tr & seg) != 0u64 }
+            let e: u64 = b + t
+            lines += 1u32
+            if ls == NO_POS {
+                blank += 1u32
+            } else {
+                let k: u8 = classify_general_line(data, ls, e, has_trig, cfg, mut stack)
+                if k == 0u8 { blank += 1u32 } else if k == 1u8 { comment += 1u32 }
+            }
+            line_start = e + 1u64
+            ls = NO_POS
+            has_trig = false
+            live = (below | (1u64 << t)) ^ 0xFFFFFFFFFFFFFFFFu64
+            rem = rem & (rem - 1u64)
+        }
+        if ls == NO_POS {
+            let m: u64 = nw & live
+            if m != 0u64 { ls = b + m.trailing_zeros() }
+        }
+        if !has_trig { has_trig = (tr & live) != 0u64 }
+        b += 64u64
+    }
+
+    if line_start < n {
+        lines += 1u32
+        if ls == NO_POS || ls >= n {
+            blank += 1u32
+        } else {
+            let k: u8 = classify_general_line(data, ls, n, has_trig, cfg, mut stack)
+            if k == 0u8 { blank += 1u32 } else if k == 1u8 { comment += 1u32 }
+        }
+    }
+    (Count { code: lines - blank - comment, comment, blank, lines, bytes: n }, any_hi != 0u32, any_nul != 0u32)
+}
+
+/// Count lines using an explicit custom `CommentConfig` (used for `bloc.toml` custom languages).
+pub fn count_bytes_with_config(data: [u8], cfg: CommentConfig) -> Count {
+    if data.len == 0u64 { return Count.zero() }
+    let (c, saw_non_ascii, saw_nul) = count_general(data, cfg)
+    if saw_nul { return Count.zero() }
+    if saw_non_ascii {
+        let valid: bool = try {
+            std.bytes.validate_utf8(data)?
+            true
+        } catch {
+            std.Malformed { .. } => false,
+        }
+        if !valid { return Count.zero() }
+    }
+    c
+}
+
+/// Count lines, blank lines, comments, code, and bytes in `data` for `lang`.
+/// Returns Count.zero() if `data` contains NUL bytes (binary) or invalid UTF-8.
+pub fn count_bytes(data: [u8], lang: Lang) -> Count {
+    if data.len == 0u64 { return Count.zero() }
+    let (c, saw_non_ascii, saw_nul) = match lang.scanner_kind() {
+        .CStyle => count_c_style(data),
+        .NoComments => count_no_comments_simd(data),
+        .SingleByte(marker) => count_single_1b_simd(data, marker),
+        .General => count_general(data, comment_config_for_lang(lang)),
+    }
+    if saw_nul { return Count.zero() }
+    if saw_non_ascii {
+        let valid: bool = try {
+            std.bytes.validate_utf8(data)?
+            true
+        } catch {
+            std.Malformed { .. } => false,
+        }
+        if !valid { return Count.zero() }
+    }
+    c
+}

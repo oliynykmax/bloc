@@ -1,0 +1,444 @@
+namespace bloc
+
+@inline
+@overflow(wrap)
+priv fn to_lower_byte(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+@overflow(wrap)
+priv fn eq_ascii_lower(a: [u8], b: [u8]) -> bool {
+    if a.len != b.len { return false }
+    let i: u64 = 0u64
+    while i < a.len {
+        if to_lower_byte(a[i]) != b[i] { return false }
+        i += 1u64
+    }
+    true
+}
+
+@overflow(wrap)
+priv fn contains_makefile_ci(name: [u8]) -> bool {
+    if name.len < 8u64 { return false }
+    let lim: u64 = name.len - 8u64
+    let i: u64 = 0u64
+    while i <= lim {
+        if to_lower_byte(name[i]) == 109u8
+            && to_lower_byte(name[i + 1u64]) == 97u8
+            && to_lower_byte(name[i + 2u64]) == 107u8
+            && to_lower_byte(name[i + 3u64]) == 101u8
+            && to_lower_byte(name[i + 4u64]) == 102u8
+            && to_lower_byte(name[i + 5u64]) == 105u8
+            && to_lower_byte(name[i + 6u64]) == 108u8
+            && to_lower_byte(name[i + 7u64]) == 101u8
+        {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+/// Match an ASCII extension slice (case-insensitively) to `Lang` with zero heap allocations.
+@overflow(wrap)
+pub fn lang_from_ext_slice(ext: [u8]) -> Lang {
+    let n: u64 = ext.len
+    if n == 0u64 || n > 10u64 { return Lang.Unrecognized }
+    let c0: u8 = to_lower_byte(ext[0u64])
+    if n == 1u64 {
+        return match c0 {
+            99u8 => Lang.C,              // c
+            100u8 => Lang.D,             // d
+            102u8 => Lang.FortranLegacy, // f
+            104u8 => Lang.CCppHeader,    // h
+            109u8 => Lang.ObjectiveC,    // m
+            112u8 => Lang.Prolog,        // p
+            114u8 => Lang.R,             // r
+            115u8 => Lang.Assembly,      // s
+            118u8 => Lang.Coq,           // v
+            121u8 => Lang.Yacc,          // y
+            _ => Lang.Unrecognized,
+        }
+    }
+    if n == 2u64 {
+        let c1: u8 = to_lower_byte(ext[1u64])
+        let k: u16 = (c0.to_u16() << 8u16) | c1.to_u16()
+        return match k {
+            0x6173u16 => Lang.ActionScript, // as
+            0x6174u16 => Lang.AmbientTalk,  // at
+            0x6363u16 => Lang.Cpp,          // cc
+            0x636cu16 => Lang.OpenCl,       // cl
+            0x6372u16 => Lang.Crystal,      // cr
+            0x6373u16 => Lang.CSharp,       // cs
+            0x6375u16 => Lang.CUDA,         // cu
+            0x6534u16 => Lang.Forth,        // e4
+            0x656cu16 => Lang.Lisp,         // el
+            0x6578u16 => Lang.Elixir,       // ex
+            0x6662u16 => Lang.Forth,        // fb
+            0x6672u16 => Lang.Forth,        // fr
+            0x6673u16 => Lang.FSharp,       // fs
+            0x6674u16 => Lang.Forth,        // ft
+            0x6764u16 => Lang.GDScript,     // gd
+            0x676fu16 => Lang.Go,           // go
+            0x6868u16 => Lang.CCppHeader,   // hh
+            0x6873u16 => Lang.Haskell,      // hs
+            0x6878u16 => Lang.Haxe,         // hx
+            0x696eu16 => Lang.Autoconf,     // in
+            0x6a6cu16 => Lang.Julia,        // jl
+            0x6a73u16 => Lang.JavaScript,   // js
+            0x6b74u16 => Lang.Kotlin,       // kt
+            0x6d64u16 => Lang.Markdown,     // md
+            0x6d6bu16 => Lang.Makefile,     // mk
+            0x6d6cu16 => Lang.OCaml,        // ml
+            0x6d6du16 => Lang.ObjectiveCpp, // mm
+            0x6e62u16 => Lang.Wolfram,      // nb
+            0x6e75u16 => Lang.Nushell,      // nu
+            0x6f7au16 => Lang.Oz,           // oz
+            0x706cu16 => Lang.Perl,         // pl
+            0x706du16 => Lang.Perl,         // pm
+            0x7070u16 => Lang.Puppet,       // pp
+            0x7079u16 => Lang.Python,       // py
+            0x7262u16 => Lang.Ruby,         // rb
+            0x7273u16 => Lang.Rust,         // rs
+            0x7278u16 => Lang.Forth,        // rx
+            0x7363u16 => Lang.Scala,        // sc
+            0x7368u16 => Lang.BourneShell,  // sh
+            0x7373u16 => Lang.Lisp,         // ss
+            0x7376u16 => Lang.SystemVerilog,// sv
+            0x7466u16 => Lang.Terraform,    // tf
+            0x7473u16 => Lang.TypeScript,   // ts
+            0x7563u16 => Lang.UnrealScript, // uc
+            0x776cu16 => Lang.Wolfram,      // wl
+            _ => Lang.Unrecognized,
+        }
+    }
+    if n == 3u64 {
+        let c1: u8 = to_lower_byte(ext[1u64])
+        let c2: u8 = to_lower_byte(ext[2u64])
+        let k: u32 = (c0.to_u32() << 16u32) | (c1.to_u32() << 8u32) | c2.to_u32()
+        return match k {
+            0x347468u32 => Lang.Forth,            // 4th
+            0x616461u32 => Lang.Ada,              // ada
+            0x616462u32 => Lang.Ada,              // adb
+            0x616473u32 => Lang.Ada,              // ads
+            0x617272u32 => Lang.Pyret,            // arr
+            0x617361u32 => Lang.Asp,              // asa
+            0x61736du32 => Lang.Assembly,         // asm
+            0x617370u32 => Lang.Asp,              // asp
+            0x61776bu32 => Lang.Awk,              // awk
+            0x626174u32 => Lang.Batch,            // bat
+            0x62746du32 => Lang.Batch,            // btm
+            0x627a6cu32 => Lang.Starlark,         // bzl
+            0x632b2bu32 => Lang.Cpp,              // c++
+            0x636663u32 => Lang.ColdFusionScript, // cfc
+            0x636a73u32 => Lang.JavaScript,       // cjs
+            0x636c6au32 => Lang.Clojure,          // clj
+            0x636d64u32 => Lang.Batch,            // cmd
+            0x637070u32 => Lang.Cpp,              // cpp
+            0x637368u32 => Lang.CShell,           // csh
+            0x637373u32 => Lang.Css,              // css
+            0x637378u32 => Lang.CSharp,           // csx
+            0x637473u32 => Lang.TypeScript,       // cts
+            0x637565u32 => Lang.Cue,              // cue
+            0x637568u32 => Lang.CUDAHeader,       // cuh
+            0x637878u32 => Lang.Cpp,              // cxx
+            0x647473u32 => Lang.DeviceTree,       // dts
+            0x656c6du32 => Lang.Elm,              // elm
+            0x657262u32 => Lang.RubyHtml,         // erb
+            0x65726cu32 => Lang.Erlang,           // erl
+            0x657873u32 => Lang.Elixir,           // exs
+            0x663033u32 => Lang.FortranModern,    // f03
+            0x663038u32 => Lang.FortranModern,    // f08
+            0x663737u32 => Lang.FortranLegacy,    // f77
+            0x663833u32 => Lang.Forth,            // f83
+            0x663930u32 => Lang.FortranModern,    // f90
+            0x663935u32 => Lang.FortranModern,    // f95
+            0x666273u32 => Lang.FlatBuffers,      // fbs
+            0x666f72u32 => Lang.FortranLegacy,    // for
+            0x66706du32 => Lang.Forth,            // fpm
+            0x667274u32 => Lang.Forth,            // frt
+            0x667378u32 => Lang.FSharp,           // fsx
+            0x667468u32 => Lang.Forth,            // fth
+            0x66746eu32 => Lang.FortranLegacy,    // ftn
+            0x676a73u32 => Lang.Glimmer,          // gjs
+            0x67716cu32 => Lang.GraphQL,          // gql
+            0x677473u32 => Lang.Glimmer,          // gts
+            0x686273u32 => Lang.Handlebars,       // hbs
+            0x68636cu32 => Lang.Hcl,              // hcl
+            0x686578u32 => Lang.Hex,              // hex
+            0x687070u32 => Lang.CCppHeader,       // hpp
+            0x68726cu32 => Lang.Erlang,           // hrl
+            0x687878u32 => Lang.CCppHeader,       // hxx
+            0x696472u32 => Lang.Idris,            // idr
+            0x696e69u32 => Lang.INI,              // ini
+            0x6a6169u32 => Lang.Jai,              // jai
+            0x6a7378u32 => Lang.Jsx,              // jsx
+            0x6b646cu32 => Lang.Kdl,              // kdl
+            0x6b7473u32 => Lang.Kotlin,           // kts
+            0x6c6473u32 => Lang.LinkerScript,     // lds
+            0x6c7370u32 => Lang.Lisp,             // lsp
+            0x6c7561u32 => Lang.Lua,              // lua
+            0x6d6478u32 => Lang.Mdx,              // mdx
+            0x6d6a73u32 => Lang.JavaScript,       // mjs
+            0x6d6c69u32 => Lang.OCaml,            // mli
+            0x6d7473u32 => Lang.TypeScript,       // mts
+            0x6e636cu32 => Lang.Nickel,           // ncl
+            0x6e696du32 => Lang.Nim,              // nim
+            0x6e6978u32 => Lang.Nix,              // nix
+            0x706164u32 => Lang.Ada,              // pad
+            0x706173u32 => Lang.Pascal,           // pas
+            0x706363u32 => Lang.Cpp,              // pcc
+            0x70666fu32 => Lang.FortranLegacy,    // pfo
+            0x706763u32 => Lang.C,                // pgc
+            0x706870u32 => Lang.Php,              // php
+            0x706b6cu32 => Lang.Pkl,              // pkl
+            0x70726fu32 => Lang.Prolog,           // pro
+            0x707331u32 => Lang.PowerShell,       // ps1
+            0x707969u32 => Lang.Python,           // pyi
+            0x707977u32 => Lang.Python,           // pyw
+            0x71636cu32 => Lang.Qcl,              // qcl
+            0x716d6cu32 => Lang.Qml,              // qml
+            0x726b74u32 => Lang.Lisp,             // rkt
+            0x726f63u32 => Lang.Roc,              // roc
+            0x726f6eu32 => Lang.Ron,              // ron
+            0x727374u32 => Lang.ReStructuredText, // rst
+            0x73636du32 => Lang.Lisp,             // scm
+            0x736c73u32 => Lang.SaltStack,        // sls
+            0x736d6cu32 => Lang.Sml,              // sml
+            0x736f6cu32 => Lang.Solidity,         // sol
+            0x73716cu32 => Lang.Sql,              // sql
+            0x737373u32 => Lang.Css,              // sss
+            0x737479u32 => Lang.Tex,              // sty
+            0x737668u32 => Lang.SystemVerilog,    // svh
+            0x74636cu32 => Lang.Tcl,              // tcl
+            0x746578u32 => Lang.Tex,              // tex
+            0x746879u32 => Lang.Isabelle,         // thy
+            0x747378u32 => Lang.Tsx,              // tsx
+            0x747874u32 => Lang.Text,             // txt
+            0x747970u32 => Lang.Typst,            // typ
+            0x756369u32 => Lang.UnrealScript,     // uci
+            0x76696du32 => Lang.VimScript,        // vim
+            0x767565u32 => Lang.Vue,              // vue
+            0x776174u32 => Lang.WebAssembly,      // wat
+            0x786d6cu32 => Lang.XML,              // xml
+            0x796d6cu32 => Lang.Yaml,             // yml
+            0x7a6967u32 => Lang.Zig,              // zig
+            0x7a6f6eu32 => Lang.Zig,              // zon
+            0x7a7368u32 => Lang.Zsh,              // zsh
+            _ => Lang.Unrecognized,
+        }
+    }
+    if n == 4u64 {
+        let c1: u8 = to_lower_byte(ext[1u64])
+        let c2: u8 = to_lower_byte(ext[2u64])
+        let c3: u8 = to_lower_byte(ext[3u64])
+        let k: u32 = (c0.to_u32() << 24u32) | (c1.to_u32() << 16u32) | (c2.to_u32() << 8u32) | c3.to_u32()
+        return match k {
+            0x61676461u32 => Lang.Agda,         // agda
+            0x61736178u32 => Lang.AspNet,       // asax
+            0x61736378u32 => Lang.AspNet,       // ascx
+            0x61736d78u32 => Lang.AspNet,       // asmx
+            0x61737078u32 => Lang.AspNet,       // aspx
+            0x62617368u32 => Lang.BourneShell,  // bash
+            0x636c6a63u32 => Lang.Clojure,      // cljc
+            0x636c6a73u32 => Lang.Clojure,      // cljs
+            0x636f6d70u32 => Lang.Glsl,         // comp
+            0x64617274u32 => Lang.Dart,         // dart
+            0x64747369u32 => Lang.DeviceTree,   // dtsi
+            0x66697265u32 => Lang.Mojo,         // fire
+            0x66697368u32 => Lang.Fish,         // fish
+            0x66726167u32 => Lang.Glsl,         // frag
+            0x67656f6du32 => Lang.Glsl,         // geom
+            0x686c736cu32 => Lang.Hlsl,         // hlsl
+            0x68746d6cu32 => Lang.Html,         // html
+            0x69686578u32 => Lang.IntelHex,     // ihex
+            0x6a617661u32 => Lang.Java,         // java
+            0x6a736f6eu32 => Lang.Json,         // json
+            0x6a757374u32 => Lang.Just,         // just
+            0x6c65616eu32 => Lang.Lean,         // lean
+            0x6c657373u32 => Lang.Less,         // less
+            0x6c696472u32 => Lang.Idris,        // lidr
+            0x6c697370u32 => Lang.Lisp,         // lisp
+            0x6c756175u32 => Lang.Luau,         // luau
+            0x6d6f6a6fu32 => Lang.Mojo,         // mojo
+            0x6d6f7665u32 => Lang.Move,         // move
+            0x6e696d73u32 => Lang.Nim,          // nims
+            0x6f64696eu32 => Lang.Odin,         // odin
+            0x70637373u32 => Lang.Css,          // pcss
+            0x70736431u32 => Lang.PowerShell,   // psd1
+            0x70736d31u32 => Lang.PowerShell,   // psm1
+            0x70757273u32 => Lang.PureScript,   // purs
+            0x72616b65u32 => Lang.Ruby,         // rake
+            0x72616b75u32 => Lang.Raku,         // raku
+            0x7265676fu32 => Lang.Rego,         // rego
+            0x73617373u32 => Lang.Sass,         // sass
+            0x73637373u32 => Lang.Sass,         // scss
+            0x73746172u32 => Lang.Starlark,     // star
+            0x7374796cu32 => Lang.Stylus,       // styl
+            0x74657363u32 => Lang.Glsl,         // tesc
+            0x74657365u32 => Lang.Glsl,         // tese
+            0x74657874u32 => Lang.Text,         // text
+            0x746f6d6cu32 => Lang.Toml,         // toml
+            0x75706b67u32 => Lang.UnrealScript, // upkg
+            0x76657274u32 => Lang.Glsl,         // vert
+            0x77617374u32 => Lang.WebAssembly,  // wast
+            0x7767736cu32 => Lang.Wgsl,         // wgsl
+            0x79616d6cu32 => Lang.Yaml,         // yaml
+            _ => Lang.Unrecognized,
+        }
+    }
+    if n == 5u64 {
+        if eq_ascii_lower(ext, b"astro") { return Lang.Astro }
+        if eq_ascii_lower(ext, b"bicep") { return Lang.Bicep }
+        if eq_ascii_lower(ext, b"blood") { return Lang.Blood }
+        if eq_ascii_lower(ext, b"cairo") { return Lang.Cairo }
+        if eq_ascii_lower(ext, b"cmake") { return Lang.CMake }
+        if eq_ascii_lower(ext, b"forth") { return Lang.Forth }
+        if eq_ascii_lower(ext, b"gleam") { return Lang.Gleam }
+        if eq_ascii_lower(ext, b"hlean") { return Lang.Lean }
+        if eq_ascii_lower(ext, b"hlsli") { return Lang.Hlsl }
+        if eq_ascii_lower(ext, b"json5") { return Lang.Jsonc }
+        if eq_ascii_lower(ext, b"jsonc") { return Lang.Jsonc }
+        if eq_ascii_lower(ext, b"metal") { return Lang.Metal }
+        if eq_ascii_lower(ext, b"polly") { return Lang.Polly }
+        if eq_ascii_lower(ext, b"proto") { return Lang.Protobuf }
+        if eq_ascii_lower(ext, b"rhtml") { return Lang.RubyHtml }
+        if eq_ascii_lower(ext, b"scala") { return Lang.Scala }
+        if eq_ascii_lower(ext, b"swift") { return Lang.Swift }
+        return Lang.Unrecognized
+    }
+    if n == 6u64 {
+        if eq_ascii_lower(ext, b"carbon") { return Lang.Carbon }
+        if eq_ascii_lower(ext, b"coffee") { return Lang.CoffeeScript }
+        if eq_ascii_lower(ext, b"cshtml") { return Lang.Razor }
+        if eq_ascii_lower(ext, b"docker") { return Lang.Docker }
+        if eq_ascii_lower(ext, b"groovy") { return Lang.Groovy }
+        if eq_ascii_lower(ext, b"master") { return Lang.AspNet }
+        if eq_ascii_lower(ext, b"nimble") { return Lang.Nim }
+        if eq_ascii_lower(ext, b"prisma") { return Lang.Prisma }
+        if eq_ascii_lower(ext, b"svelte") { return Lang.Svelte }
+        if eq_ascii_lower(ext, b"tfvars") { return Lang.Terraform }
+        return Lang.Unrecognized
+    }
+    if n == 7u64 {
+        if eq_ascii_lower(ext, b"feature") { return Lang.Gherkin }
+        if eq_ascii_lower(ext, b"gemspec") { return Lang.Ruby }
+        if eq_ascii_lower(ext, b"graphql") { return Lang.GraphQL }
+        if eq_ascii_lower(ext, b"postcss") { return Lang.Css }
+        if eq_ascii_lower(ext, b"rakumod") { return Lang.Raku }
+        if eq_ascii_lower(ext, b"sitemap") { return Lang.AspNet }
+        if eq_ascii_lower(ext, b"webinfo") { return Lang.AspNet }
+        return Lang.Unrecognized
+    }
+    if n == 8u64 {
+        if eq_ascii_lower(ext, b"makefile") { return Lang.Makefile }
+        if eq_ascii_lower(ext, b"markdown") { return Lang.Markdown }
+        if eq_ascii_lower(ext, b"mustache") { return Lang.Mustache }
+        if eq_ascii_lower(ext, b"rakutest") { return Lang.Raku }
+        return Lang.Unrecognized
+    }
+    if n == 10u64 {
+        if eq_ascii_lower(ext, b"handlebars") { return Lang.Handlebars }
+    }
+    Lang.Unrecognized
+}
+
+/// Extract basename slice from a path byte slice.
+@overflow(wrap)
+pub fn basename_bytes(path: [u8]) -> [u8] {
+    let n: u64 = path.len
+    let end: u64 = n
+    while end > 0u64 && path[end - 1u64] == 47u8 {
+        end -= 1u64
+    }
+    let i: u64 = end
+    while i > 0u64 {
+        i -= 1u64
+        if path[i] == 47u8 {
+            return path[i + 1u64..end]
+        }
+    }
+    path[0u64..end]
+}
+
+@derive(Copy, Eq)
+pub enum NameClass {
+    Known(Lang),
+    NeedShebang,
+    Unknown,
+}
+
+/// Classify a file from its basename bytes alone (zero allocations).
+@overflow(wrap)
+pub fn classify_basename(name: [u8]) -> NameClass {
+    let n: u64 = name.len
+    if n == 0u64 { return NameClass.Unknown }
+    if contains_makefile_ci(name) { return NameClass.Known(Lang.Makefile) }
+    if n == 10u64 && eq_ascii_lower(name, b"dockerfile") { return NameClass.Known(Lang.Docker) }
+    if n == 14u64 && eq_ascii_lower(name, b"cmakelists.txt") { return NameClass.Known(Lang.CMake) }
+    if n == 8u64 && eq_ascii_lower(name, b"justfile") { return NameClass.Known(Lang.Just) }
+    if (n == 5u64 && std.bytes.eq(name, b"BUILD")) || (n == 9u64 && std.bytes.eq(name, b"WORKSPACE")) {
+        return NameClass.Known(Lang.Starlark)
+    }
+
+    // Rust Path::extension(): last '.' where dot > 0 (leading dot like ".gitignore" has no extension)
+    let i: u64 = n
+    while i > 1u64 {
+        i -= 1u64
+        if name[i] == 46u8 {
+            let l: Lang = lang_from_ext_slice(name[i + 1u64..n])
+            if l == Lang.Unrecognized { return NameClass.Unknown }
+            return NameClass.Known(l)
+        }
+    }
+    NameClass.NeedShebang
+}
+
+/// Check the first line of a file's bytes for a known shebang (matches loc 0.5.0).
+@overflow(wrap)
+pub fn lang_from_shebang_bytes(data: [u8]) -> Lang {
+    if data.len < 2u64 || data[0u64] != 35u8 || data[1u64] != 33u8 {
+        return Lang.Unrecognized
+    }
+    let eol: u64 = std.bytes.find_byte(data, 0u64, data.len, 10u8)
+    let end: u64 = if eol > 0u64 && data[eol - 1u64] == 13u8 { eol - 1u64 } else { eol }
+    let line: [u8] = data[0u64..end]
+    if std.bytes.eq(line, b"#!python")
+        || std.bytes.eq(line, b"#!python2")
+        || std.bytes.eq(line, b"#!python3")
+        || std.bytes.eq(line, b"#!/bin/python")
+        || std.bytes.eq(line, b"#!/bin/python2")
+        || std.bytes.eq(line, b"#!/bin/python3")
+        || std.bytes.eq(line, b"#!/usr/bin/env python")
+        || std.bytes.eq(line, b"#!/usr/bin/env python2")
+        || std.bytes.eq(line, b"#!/usr/bin/env python3")
+    {
+        return Lang.Python
+    }
+    if std.bytes.eq(line, b"#!/usr/bin/env bash")
+        || std.bytes.eq(line, b"#!/usr/bin/env sh")
+        || std.bytes.eq(line, b"#!/bin/bash")
+        || std.bytes.eq(line, b"#!/bin/sh")
+    {
+        return Lang.BourneShell
+    }
+    if std.bytes.eq(line, b"#!/usr/bin/env perl")
+        || std.bytes.eq(line, b"#!/usr/bin/env perl6")
+        || std.bytes.eq(line, b"#!/bin/perl")
+        || std.bytes.eq(line, b"#!/bin/perl6")
+        || std.bytes.eq(line, b"#!/usr/bin/perl")
+    {
+        return Lang.Perl
+    }
+    if std.bytes.eq(line, b"#!/usr/bin/env stack")
+        || std.bytes.eq(line, b"#!/usr/bin/env runhaskell")
+    {
+        return Lang.Haskell
+    }
+    if std.bytes.eq(line, b"#!/usr/bin/csh") { return Lang.CShell }
+    if std.bytes.eq(line, b"#!/usr/bin/env node") { return Lang.JavaScript }
+    if std.bytes.eq(line, b"#!/usr/bin/ruby") || std.bytes.eq(line, b"#!/usr/bin/env ruby") {
+        return Lang.Ruby
+    }
+    Lang.Unrecognized
+}

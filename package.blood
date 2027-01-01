@@ -1,0 +1,7 @@
+Package {
+    name: "bloc"
+    version: "0.2.0"
+    entry: "bloc.main"
+    ffi: Ffi {}
+    deps: [Dep { name: "walk", source: .Blood, caps: [.Env, .Fs], allow_ffi: true }, Dep { name: "regex", source: .Blood }]
+}

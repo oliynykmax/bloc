@@ -1,0 +1,390 @@
+namespace bloc
+
+@derive(Copy, Eq, Show)
+pub enum Sort {
+    Code,
+    Comment,
+    Blank,
+    Lines,
+    Language,
+    Files,
+    Bytes,
+}
+
+@derive(Copy, Eq, Show)
+pub enum OutputFormat {
+    Table,
+    Json,
+    Csv,
+}
+
+pub enum CliAction {
+    Run(CliConfig),
+    ExitOk(str),
+    ExitErr(str, u8),
+}
+
+pub struct CliConfig {
+    pub targets: Vec<str>,
+    pub sort: Sort,
+    pub output: OutputFormat,
+    pub by_file: bool,
+    pub show_bytes: bool,
+    pub commas: bool,
+    pub compact: bool,
+    pub use_ignore: bool,
+    pub ignore_hidden: bool,
+    pub max_depth: Option<u64>,
+    pub exclude_dirs: Vec<str>,
+    pub lang_filter: Option<Vec<bool>>,
+    pub custom_langs: Vec<CustomLang>,
+    pub include_re: Option<regex.Matcher>,
+    pub exclude_re: Option<regex.Matcher>,
+}
+
+pub fn version_text() -> str {
+    "bloc 0.2.0\n"
+}
+
+pub fn help_text() -> str {
+    "bloc 0.2.0\ncounts lines of code, quickly\n\nUSAGE:\n    bloc [FLAGS] [OPTIONS] [--] [target]...\n\nFLAGS:\n        --bytes           Show byte size column in table output\n        --commas          Format numbers with thousands separators\n        --compact         Use compact table formatting\n        --files           Show stats for individual files\n    -h, --help            Prints help information\n        --hidden          Include hidden files and directories\n        --languages       Print all supported languages and exit\n        --no-ignore       Don't respect .gitignore / .ignore files\n    -u, --unrestricted    Single -u skips .gitignore; -uu also counts hidden files\n    -V, --version         Prints version information\n\nOPTIONS:\n        --config <PATH>         Path to bloc.toml config file (auto-loads ./bloc.toml if present)\n    -d, --max-depth <N>         Maximum directory traversal depth\n        --exclude <REGEX>...    Regex of file paths to exclude\n        --exclude-dir <NAME>    Directory name to exclude (repeatable)\n        --include <REGEX>...    Regex of file paths to include\n    -o, --output <FORMAT>       Output format: table, json, csv [default: table]\n        --sort <COLUMN>         Column to sort by (Code, Comment, Blank, Lines, Language, Files, Bytes)\n    -t, --types <LANG,...>      Comma-separated list of languages to include (repeatable)\n\nARGS:\n    <target>...    File or directory to count (multiple arguments accepted)\n"
+}
+
+@overflow(wrap)
+pub fn edit_distance(a: str, b: str) -> u64 {
+    let ab: [u8] = a
+    let bb: [u8] = b
+    let m: u64 = ab.len
+    let n: u64 = bb.len
+    if m == 0u64 { return n }
+    if n == 0u64 { return m }
+
+    let prev: Vec<u64> = Vec.with_capacity<u64>(n + 1u64)
+    let curr: Vec<u64> = Vec.with_capacity<u64>(n + 1u64)
+    for j in 0..=n {
+        prev.push(j)
+        curr.push(0u64)
+    }
+    for i in 1..=m {
+        curr[0u64] = i
+        let ca: u8 = ab[i - 1u64]
+        for j in 1..=n {
+            let cost: u64 = if ca == bb[j - 1u64] { 0u64 } else { 1u64 }
+            let del: u64 = prev[j] + 1u64
+            let ins: u64 = curr[j - 1u64] + 1u64
+            let sub: u64 = prev[j - 1u64] + cost
+            let best: u64 = if del < ins { del } else { ins }
+            curr[j] = if sub < best { sub } else { best }
+        }
+        for j in 0..=n {
+            prev[j] = curr[j]
+        }
+    }
+    prev[n]
+}
+
+priv enum SortParse {
+    Ok(Sort),
+    Suggest(str),
+    Invalid,
+}
+
+priv fn parse_sort(s: str) -> SortParse {
+    if s == "blank" || s == "Blank" { return SortParse.Ok(Sort.Blank) }
+    if s == "code" || s == "Code" { return SortParse.Ok(Sort.Code) }
+    if s == "comment" || s == "Comment" { return SortParse.Ok(Sort.Comment) }
+    if s == "lines" || s == "Lines" { return SortParse.Ok(Sort.Lines) }
+    if s == "language" || s == "Language" { return SortParse.Ok(Sort.Language) }
+    if s == "files" || s == "Files" { return SortParse.Ok(Sort.Files) }
+    if s == "bytes" || s == "Bytes" { return SortParse.Ok(Sort.Bytes) }
+
+    let low: str = std.text.ascii_lower_str(s)
+    if edit_distance(low, "blank") <= 2u64 { return SortParse.Suggest("Blank") }
+    if edit_distance(low, "code") <= 2u64 { return SortParse.Suggest("Code") }
+    if edit_distance(low, "comment") <= 2u64 { return SortParse.Suggest("Comment") }
+    if edit_distance(low, "lines") <= 2u64 { return SortParse.Suggest("Lines") }
+    if edit_distance(low, "language") <= 2u64 { return SortParse.Suggest("Language") }
+    if edit_distance(low, "files") <= 2u64 { return SortParse.Suggest("Files") }
+    if edit_distance(low, "bytes") <= 2u64 { return SortParse.Suggest("Bytes") }
+    SortParse.Invalid
+}
+
+priv fn parse_output_format(s: str) -> Option<OutputFormat> {
+    let low: str = std.text.ascii_lower_str(s)
+    if low == "table" { return .Some(OutputFormat.Table) }
+    if low == "json" { return .Some(OutputFormat.Json) }
+    if low == "csv" { return .Some(OutputFormat.Csv) }
+    .None
+}
+
+priv fn match_lang_name(name: str, custom_langs: [CustomLang]) -> Option<u64> {
+    let low: str = std.text.ascii_lower_str(name.trim())
+    if low.len() == 0u64 { return .None }
+    for idx in 0..RECOGNIZED_LANG_COUNT {
+        let l: Lang = lang_from_index(idx)
+        if std.text.ascii_lower_str(l.to_s()) == low {
+            return .Some(idx)
+        }
+    }
+    for ci in 0..custom_langs.len {
+        if std.text.ascii_lower_str(custom_langs[ci].name) == low {
+            return .Some(RECOGNIZED_LANG_COUNT + ci)
+        }
+    }
+    // Also allow matching by extension (e.g., `-t rs,py,ts`)
+    let by_ext: Lang = lang_from_ext_slice(low)
+    if by_ext != Lang.Unrecognized {
+        return .Some(by_ext.index())
+    }
+    .None
+}
+
+priv fn build_lang_filter(raw_types: Vec<str>, custom_langs: [CustomLang]) -> Result<Option<Vec<bool>>, str> {
+    if raw_types.len() == 0u64 { return .Ok(.None) }
+    let mask: Vec<bool> = Vec.filled<bool>(TOTAL_LANG_SLOTS, false)
+    for i in 0..raw_types.len() {
+        let parts: Vec<str> = raw_types[i].split(",")
+        for j in 0..parts.len() {
+            let tok: str = parts[j].trim()
+            if tok.len() == 0u64 { continue }
+            match match_lang_name(tok, custom_langs) {
+                .Some(idx) => mask[idx] = true,
+                .None => return .Err("Error: unknown language in --types: '${tok}' (run --languages to see valid names)\n"),
+            }
+        }
+    }
+    .Ok(.Some(move mask))
+}
+
+priv fn compile_combined_regex(pats: Vec<str>, kind: str) -> Result<Option<regex.Matcher>, str> {
+    if pats.len() == 0u64 { return .Ok(.None) }
+    let buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    for i in 0..pats.len() {
+        if i > 0u64 { buf.push_byte(124u8) }
+        buf.push_byte(40u8)
+        buf.push_str(pats[i])
+        buf.push_byte(41u8)
+    }
+    let pat_str: str = try { std.bytes.Bytes.into_str(move buf)? } catch {
+        std.Malformed { .. } => return .Err("Error processing ${kind} regex: invalid UTF-8\n"),
+    }
+    let opts: regex.CompileOptions = regex.CompileOptions { budget: regex.BudgetMode.Runtime }
+    let res: Result<regex.Matcher, str> = try {
+        .Ok(regex.Matcher.compile(pat_str, opts)?)
+    } catch {
+        regex.Refused { .. } => .Err("Error processing ${kind} regex: invalid pattern\n"),
+    }
+    match move res {
+        .Ok(m) => .Ok(.Some(move m)),
+        .Err(e) => .Err(e),
+    }
+}
+
+pub fn parse_args_with_config(args: [str], user_cfg: UserConfig) -> CliAction {
+    let targets: Vec<str> = []
+    let include_pats: Vec<str> = []
+    let exclude_pats: Vec<str> = []
+    let exclude_dirs: Vec<str> = user_cfg.exclude_dirs.clone()
+    let raw_types: Vec<str> = []
+    let sort_str: Option<str> = user_cfg.sort.clone()
+    let output_str: Option<str> = .None
+    let max_depth: Option<u64> = .None
+    let by_file: bool = false
+    let show_bytes: bool = false
+    let commas: bool = false
+    let compact: bool = false
+    let unrestricted: u64 = 0u64
+    let no_ignore_flag: bool = user_cfg.no_ignore ?? false
+    let hidden_flag: bool = user_cfg.hidden ?? false
+    let positional_only: bool = false
+
+    let i: u64 = 0u64
+    let n: u64 = args.len
+    while i < n {
+        let a: str = args[i]
+        if positional_only {
+            targets.push(a.clone())
+            i += 1u64
+            continue
+        }
+        if a == "--" { positional_only = true; i += 1u64; continue }
+        if a == "-h" || a == "--help" { return CliAction.ExitOk(help_text()) }
+        if a == "-V" || a == "--version" { return CliAction.ExitOk(version_text()) }
+        if a == "--languages" { return CliAction.ExitOk(format_languages_list()) }
+        if a == "--files" { by_file = true; i += 1u64; continue }
+        if a == "--bytes" { show_bytes = true; i += 1u64; continue }
+        if a == "--commas" { commas = true; i += 1u64; continue }
+        if a == "--compact" { compact = true; i += 1u64; continue }
+        if a == "--no-ignore" { no_ignore_flag = true; i += 1u64; continue }
+        if a == "--hidden" { hidden_flag = true; i += 1u64; continue }
+        if a == "--unrestricted" { unrestricted += 1u64; i += 1u64; continue }
+
+        if a == "--config" {
+            if i + 1u64 >= n { return CliAction.ExitErr("error: The argument '--config <PATH>' requires a value but none was supplied\n", 1u8) }
+            i += 2u64
+            continue
+        }
+        if a.starts_with("--config=") { i += 1u64; continue }
+
+        if a == "--sort" {
+            if i + 1u64 >= n { return CliAction.ExitErr("error: The argument '--sort <COLUMN>' requires a value but none was supplied\n", 1u8) }
+            sort_str = .Some(args[i + 1u64].clone())
+            i += 2u64
+            continue
+        }
+        if a.starts_with("--sort=") { sort_str = .Some(a[7u64..a.len()].clone()); i += 1u64; continue }
+
+        if a == "-o" || a == "--output" {
+            if i + 1u64 >= n { return CliAction.ExitErr("error: The argument '--output <FORMAT>' requires a value but none was supplied\n", 1u8) }
+            output_str = .Some(args[i + 1u64].clone())
+            i += 2u64
+            continue
+        }
+        if a.starts_with("--output=") { output_str = .Some(a[9u64..a.len()].clone()); i += 1u64; continue }
+
+        if a == "-t" || a == "--types" {
+            if i + 1u64 >= n { return CliAction.ExitErr("error: The argument '--types <LANG,...>' requires a value but none was supplied\n", 1u8) }
+            raw_types.push(args[i + 1u64].clone())
+            i += 2u64
+            continue
+        }
+        if a.starts_with("--types=") { raw_types.push(a[8u64..a.len()].clone()); i += 1u64; continue }
+
+        if a == "-d" || a == "--max-depth" {
+            if i + 1u64 >= n { return CliAction.ExitErr("error: The argument '--max-depth <N>' requires a value but none was supplied\n", 1u8) }
+            let dv: Option<u64> = try { .Some(std.num.parse_u64(args[i + 1u64])?) } catch { std.Malformed { .. } | std.Overflow { .. } => .None }
+            let .Some(d) = dv else { return CliAction.ExitErr("Error: invalid value for --max-depth: '${args[i + 1u64]}'\n", 1u8) }
+            max_depth = .Some(d)
+            i += 2u64
+            continue
+        }
+        if a.starts_with("--max-depth=") {
+            let v: str = a[12u64..a.len()].clone()
+            let dv: Option<u64> = try { .Some(std.num.parse_u64(v)?) } catch { std.Malformed { .. } | std.Overflow { .. } => .None }
+            let .Some(d) = dv else { return CliAction.ExitErr("Error: invalid value for --max-depth: '${v}'\n", 1u8) }
+            max_depth = .Some(d)
+            i += 1u64
+            continue
+        }
+
+        if a == "--exclude-dir" {
+            if i + 1u64 >= n { return CliAction.ExitErr("error: The argument '--exclude-dir <NAME>' requires a value but none was supplied\n", 1u8) }
+            exclude_dirs.push(args[i + 1u64].clone())
+            i += 2u64
+            continue
+        }
+        if a.starts_with("--exclude-dir=") { exclude_dirs.push(a[14u64..a.len()].clone()); i += 1u64; continue }
+
+        if a == "--include" {
+            if i + 1u64 >= n { return CliAction.ExitErr("error: The argument '--include <REGEX>...' requires a value but none was supplied\n", 1u8) }
+            include_pats.push(args[i + 1u64].clone())
+            i += 2u64
+            continue
+        }
+        if a.starts_with("--include=") { include_pats.push(a[10u64..a.len()].clone()); i += 1u64; continue }
+
+        if a == "--exclude" {
+            if i + 1u64 >= n { return CliAction.ExitErr("error: The argument '--exclude <REGEX>...' requires a value but none was supplied\n", 1u8) }
+            exclude_pats.push(args[i + 1u64].clone())
+            i += 2u64
+            continue
+        }
+        if a.starts_with("--exclude=") { exclude_pats.push(a[10u64..a.len()].clone()); i += 1u64; continue }
+
+        // Short flags bundle like -u, -uu, -uh
+        if a.len() >= 2u64 && a.byte(0u64) == 45u8 && a.byte(1u64) != 45u8 {
+            let j: u64 = 1u64
+            while j < a.len() {
+                let ch: u8 = a.byte(j)
+                if ch == 117u8 { unrestricted += 1u64 }
+                else if ch == 104u8 { return CliAction.ExitOk(help_text()) }
+                else if ch == 86u8 { return CliAction.ExitOk(version_text()) }
+                else { return CliAction.ExitErr("error: Found argument '${a}' which wasn't expected, or isn't valid in this context\n", 1u8) }
+                j += 1u64
+            }
+            i += 1u64
+            continue
+        }
+        if a.starts_with("--") {
+            return CliAction.ExitErr("error: Found argument '${a}' which wasn't expected, or isn't valid in this context\n", 1u8)
+        }
+        targets.push(a.clone())
+        i += 1u64
+    }
+
+    if targets.len() == 0u64 { targets.push(".") }
+
+    let sort: Sort = match sort_str {
+        .None => Sort.Code,
+        .Some(s) => match parse_sort(s) {
+            .Ok(v) => v,
+            .Suggest(sug) => return CliAction.ExitOk(
+                "Error: invalid value for --sort: '${s}', perhaps you meant '${sug}'?\n Hint: legal values are Code, Comment, Blank, Lines, Language, Files, and Bytes\n"
+            ),
+            .Invalid => return CliAction.ExitOk(
+                "Error: invalid value for --sort: '${s}'\n Hint: legal values are Code, Comment, Blank, Lines, Language, Files, and Bytes\n"
+            ),
+        },
+    }
+
+    if by_file && (sort == Sort.Language || sort == Sort.Files) {
+        return CliAction.ExitOk("Error: cannot sort by Language or Files when --files is present\n")
+    }
+
+    let output: OutputFormat = match output_str {
+        .None => OutputFormat.Table,
+        .Some(s) => match parse_output_format(s) {
+            .Some(f) => f,
+            .None => return CliAction.ExitErr("Error: invalid value for --output: '${s}' (expected table, json, or csv)\n", 1u8),
+        },
+    }
+
+    let lang_filter: Option<Vec<bool>> = match build_lang_filter(raw_types, user_cfg.custom_langs) {
+        .Ok(v) => move v,
+        .Err(msg) => return CliAction.ExitErr(msg, 1u8),
+    }
+
+    let use_ignore: bool = unrestricted == 0u64 && !no_ignore_flag
+    let ignore_hidden: bool = unrestricted < 2u64 && !hidden_flag
+
+    let exclude_re: Option<regex.Matcher> = match compile_combined_regex(exclude_pats, "exclude") {
+        .Ok(v) => move v,
+        .Err(msg) => return CliAction.ExitErr(msg, 1u8),
+    }
+    let include_re: Option<regex.Matcher> = match compile_combined_regex(include_pats, "include") {
+        .Ok(v) => move v,
+        .Err(msg) => return CliAction.ExitErr(msg, 1u8),
+    }
+
+    CliAction.Run(CliConfig {
+        targets,
+        sort,
+        output,
+        by_file,
+        show_bytes,
+        commas,
+        compact,
+        use_ignore,
+        ignore_hidden,
+        max_depth,
+        exclude_dirs,
+        lang_filter,
+        custom_langs: user_cfg.custom_langs.clone(),
+        include_re,
+        exclude_re,
+    })
+}
+
+/// Extract `--config <PATH>` or `--config=<PATH>` before full argument parsing.
+pub fn find_config_path_arg(args: [str]) -> Option<str> {
+    let i: u64 = 0u64
+    let n: u64 = args.len
+    while i < n {
+        let a: str = args[i]
+        if a == "--" { return .None }
+        if a == "--config" && i + 1u64 < n { return .Some(args[i + 1u64].clone()) }
+        if a.starts_with("--config=") { return .Some(a[9u64..a.len()].clone()) }
+        i += 1u64
+    }
+    .None
+}

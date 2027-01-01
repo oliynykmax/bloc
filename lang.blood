@@ -1,0 +1,515 @@
+namespace bloc
+
+pub const LANG_COUNT: u64 = 154u64
+pub const RECOGNIZED_LANG_COUNT: u64 = 153u64
+
+@derive(Copy, Eq)
+pub enum Lang {
+    ActionScript,
+    Ada,
+    Agda,
+    AmbientTalk,
+    Asp,
+    AspNet,
+    Assembly,
+    Astro,
+    Autoconf,
+    Awk,
+    Batch,
+    Bicep,
+    Blood,
+    BourneShell,
+    C,
+    CCppHeader,
+    CMake,
+    CSharp,
+    CShell,
+    Cairo,
+    Carbon,
+    Clojure,
+    CoffeeScript,
+    ColdFusion,
+    ColdFusionScript,
+    Coq,
+    Cpp,
+    Crystal,
+    Css,
+    CUDA,
+    CUDAHeader,
+    Cue,
+    D,
+    Dart,
+    DeviceTree,
+    Docker,
+    Elixir,
+    Elm,
+    Erlang,
+    Fish,
+    FlatBuffers,
+    Forth,
+    FortranLegacy,
+    FortranModern,
+    FSharp,
+    GDScript,
+    Gherkin,
+    Gleam,
+    Glimmer,
+    Glsl,
+    Go,
+    GraphQL,
+    Groovy,
+    Handlebars,
+    Haskell,
+    Haxe,
+    Hcl,
+    Hex,
+    Hlsl,
+    Html,
+    INI,
+    Idris,
+    IntelHex,
+    Isabelle,
+    Jai,
+    Java,
+    JavaScript,
+    Json,
+    Jsonc,
+    Jsx,
+    Julia,
+    Just,
+    Kdl,
+    Kotlin,
+    Less,
+    LinkerScript,
+    Lean,
+    Lisp,
+    Lua,
+    Luau,
+    Make,
+    Makefile,
+    Markdown,
+    Mdx,
+    Metal,
+    Mojo,
+    Move,
+    Mustache,
+    Nickel,
+    Nim,
+    Nix,
+    Nushell,
+    OCaml,
+    ObjectiveC,
+    ObjectiveCpp,
+    Odin,
+    OpenCl,
+    Oz,
+    Pascal,
+    Perl,
+    Php,
+    Pkl,
+    Polly,
+    PowerShell,
+    Prisma,
+    Prolog,
+    Protobuf,
+    Puppet,
+    PureScript,
+    Pyret,
+    Python,
+    Qcl,
+    Qml,
+    R,
+    Raku,
+    Razor,
+    Rego,
+    ReStructuredText,
+    Roc,
+    Ron,
+    Ruby,
+    RubyHtml,
+    Rust,
+    SaltStack,
+    Sass,
+    Scala,
+    Sml,
+    Solidity,
+    Sql,
+    Starlark,
+    Stylus,
+    Svelte,
+    Swift,
+    SystemVerilog,
+    Tcl,
+    Terraform,
+    Tex,
+    Text,
+    Toml,
+    TypeScript,
+    Tsx,
+    Typst,
+    UnrealScript,
+    VimScript,
+    Vue,
+    WebAssembly,
+    Wgsl,
+    Wolfram,
+    XML,
+    Yacc,
+    Yaml,
+    Zig,
+    Zsh,
+    Unrecognized,
+}
+
+pub fn Lang.index(l: Lang) -> u64 {
+    match l {
+        .ActionScript => 0u64, .Ada => 1u64, .Agda => 2u64, .AmbientTalk => 3u64,
+        .Asp => 4u64, .AspNet => 5u64, .Assembly => 6u64, .Astro => 7u64,
+        .Autoconf => 8u64, .Awk => 9u64, .Batch => 10u64, .Bicep => 11u64,
+        .Blood => 12u64, .BourneShell => 13u64, .C => 14u64, .CCppHeader => 15u64,
+        .CMake => 16u64, .CSharp => 17u64, .CShell => 18u64, .Cairo => 19u64,
+        .Carbon => 20u64, .Clojure => 21u64, .CoffeeScript => 22u64, .ColdFusion => 23u64,
+        .ColdFusionScript => 24u64, .Coq => 25u64, .Cpp => 26u64, .Crystal => 27u64,
+        .Css => 28u64, .CUDA => 29u64, .CUDAHeader => 30u64, .Cue => 31u64,
+        .D => 32u64, .Dart => 33u64, .DeviceTree => 34u64, .Docker => 35u64,
+        .Elixir => 36u64, .Elm => 37u64, .Erlang => 38u64, .Fish => 39u64,
+        .FlatBuffers => 40u64, .Forth => 41u64, .FortranLegacy => 42u64, .FortranModern => 43u64,
+        .FSharp => 44u64, .GDScript => 45u64, .Gherkin => 46u64, .Gleam => 47u64,
+        .Glimmer => 48u64, .Glsl => 49u64, .Go => 50u64, .GraphQL => 51u64,
+        .Groovy => 52u64, .Handlebars => 53u64, .Haskell => 54u64, .Haxe => 55u64,
+        .Hcl => 56u64, .Hex => 57u64, .Hlsl => 58u64, .Html => 59u64,
+        .INI => 60u64, .Idris => 61u64, .IntelHex => 62u64, .Isabelle => 63u64,
+        .Jai => 64u64, .Java => 65u64, .JavaScript => 66u64, .Json => 67u64,
+        .Jsonc => 68u64, .Jsx => 69u64, .Julia => 70u64, .Just => 71u64,
+        .Kdl => 72u64, .Kotlin => 73u64, .Less => 74u64, .LinkerScript => 75u64,
+        .Lean => 76u64, .Lisp => 77u64, .Lua => 78u64, .Luau => 79u64,
+        .Make => 80u64, .Makefile => 81u64, .Markdown => 82u64, .Mdx => 83u64,
+        .Metal => 84u64, .Mojo => 85u64, .Move => 86u64, .Mustache => 87u64,
+        .Nickel => 88u64, .Nim => 89u64, .Nix => 90u64, .Nushell => 91u64,
+        .OCaml => 92u64, .ObjectiveC => 93u64, .ObjectiveCpp => 94u64, .Odin => 95u64,
+        .OpenCl => 96u64, .Oz => 97u64, .Pascal => 98u64, .Perl => 99u64,
+        .Php => 100u64, .Pkl => 101u64, .Polly => 102u64, .PowerShell => 103u64,
+        .Prisma => 104u64, .Prolog => 105u64, .Protobuf => 106u64, .Puppet => 107u64,
+        .PureScript => 108u64, .Pyret => 109u64, .Python => 110u64, .Qcl => 111u64,
+        .Qml => 112u64, .R => 113u64, .Raku => 114u64, .Razor => 115u64,
+        .Rego => 116u64, .ReStructuredText => 117u64, .Roc => 118u64, .Ron => 119u64,
+        .Ruby => 120u64, .RubyHtml => 121u64, .Rust => 122u64, .SaltStack => 123u64,
+        .Sass => 124u64, .Scala => 125u64, .Sml => 126u64, .Solidity => 127u64,
+        .Sql => 128u64, .Starlark => 129u64, .Stylus => 130u64, .Svelte => 131u64,
+        .Swift => 132u64, .SystemVerilog => 133u64, .Tcl => 134u64, .Terraform => 135u64,
+        .Tex => 136u64, .Text => 137u64, .Toml => 138u64, .TypeScript => 139u64,
+        .Tsx => 140u64, .Typst => 141u64, .UnrealScript => 142u64, .VimScript => 143u64,
+        .Vue => 144u64, .WebAssembly => 145u64, .Wgsl => 146u64, .Wolfram => 147u64,
+        .XML => 148u64, .Yacc => 149u64, .Yaml => 150u64, .Zig => 151u64,
+        .Zsh => 152u64, .Unrecognized => 153u64,
+    }
+}
+
+pub fn lang_from_index(idx: u64) -> Lang {
+    match idx {
+        0u64 => Lang.ActionScript, 1u64 => Lang.Ada, 2u64 => Lang.Agda, 3u64 => Lang.AmbientTalk,
+        4u64 => Lang.Asp, 5u64 => Lang.AspNet, 6u64 => Lang.Assembly, 7u64 => Lang.Astro,
+        8u64 => Lang.Autoconf, 9u64 => Lang.Awk, 10u64 => Lang.Batch, 11u64 => Lang.Bicep,
+        12u64 => Lang.Blood, 13u64 => Lang.BourneShell, 14u64 => Lang.C, 15u64 => Lang.CCppHeader,
+        16u64 => Lang.CMake, 17u64 => Lang.CSharp, 18u64 => Lang.CShell, 19u64 => Lang.Cairo,
+        20u64 => Lang.Carbon, 21u64 => Lang.Clojure, 22u64 => Lang.CoffeeScript, 23u64 => Lang.ColdFusion,
+        24u64 => Lang.ColdFusionScript, 25u64 => Lang.Coq, 26u64 => Lang.Cpp, 27u64 => Lang.Crystal,
+        28u64 => Lang.Css, 29u64 => Lang.CUDA, 30u64 => Lang.CUDAHeader, 31u64 => Lang.Cue,
+        32u64 => Lang.D, 33u64 => Lang.Dart, 34u64 => Lang.DeviceTree, 35u64 => Lang.Docker,
+        36u64 => Lang.Elixir, 37u64 => Lang.Elm, 38u64 => Lang.Erlang, 39u64 => Lang.Fish,
+        40u64 => Lang.FlatBuffers, 41u64 => Lang.Forth, 42u64 => Lang.FortranLegacy, 43u64 => Lang.FortranModern,
+        44u64 => Lang.FSharp, 45u64 => Lang.GDScript, 46u64 => Lang.Gherkin, 47u64 => Lang.Gleam,
+        48u64 => Lang.Glimmer, 49u64 => Lang.Glsl, 50u64 => Lang.Go, 51u64 => Lang.GraphQL,
+        52u64 => Lang.Groovy, 53u64 => Lang.Handlebars, 54u64 => Lang.Haskell, 55u64 => Lang.Haxe,
+        56u64 => Lang.Hcl, 57u64 => Lang.Hex, 58u64 => Lang.Hlsl, 59u64 => Lang.Html,
+        60u64 => Lang.INI, 61u64 => Lang.Idris, 62u64 => Lang.IntelHex, 63u64 => Lang.Isabelle,
+        64u64 => Lang.Jai, 65u64 => Lang.Java, 66u64 => Lang.JavaScript, 67u64 => Lang.Json,
+        68u64 => Lang.Jsonc, 69u64 => Lang.Jsx, 70u64 => Lang.Julia, 71u64 => Lang.Just,
+        72u64 => Lang.Kdl, 73u64 => Lang.Kotlin, 74u64 => Lang.Less, 75u64 => Lang.LinkerScript,
+        76u64 => Lang.Lean, 77u64 => Lang.Lisp, 78u64 => Lang.Lua, 79u64 => Lang.Luau,
+        80u64 => Lang.Make, 81u64 => Lang.Makefile, 82u64 => Lang.Markdown, 83u64 => Lang.Mdx,
+        84u64 => Lang.Metal, 85u64 => Lang.Mojo, 86u64 => Lang.Move, 87u64 => Lang.Mustache,
+        88u64 => Lang.Nickel, 89u64 => Lang.Nim, 90u64 => Lang.Nix, 91u64 => Lang.Nushell,
+        92u64 => Lang.OCaml, 93u64 => Lang.ObjectiveC, 94u64 => Lang.ObjectiveCpp, 95u64 => Lang.Odin,
+        96u64 => Lang.OpenCl, 97u64 => Lang.Oz, 98u64 => Lang.Pascal, 99u64 => Lang.Perl,
+        100u64 => Lang.Php, 101u64 => Lang.Pkl, 102u64 => Lang.Polly, 103u64 => Lang.PowerShell,
+        104u64 => Lang.Prisma, 105u64 => Lang.Prolog, 106u64 => Lang.Protobuf, 107u64 => Lang.Puppet,
+        108u64 => Lang.PureScript, 109u64 => Lang.Pyret, 110u64 => Lang.Python, 111u64 => Lang.Qcl,
+        112u64 => Lang.Qml, 113u64 => Lang.R, 114u64 => Lang.Raku, 115u64 => Lang.Razor,
+        116u64 => Lang.Rego, 117u64 => Lang.ReStructuredText, 118u64 => Lang.Roc, 119u64 => Lang.Ron,
+        120u64 => Lang.Ruby, 121u64 => Lang.RubyHtml, 122u64 => Lang.Rust, 123u64 => Lang.SaltStack,
+        124u64 => Lang.Sass, 125u64 => Lang.Scala, 126u64 => Lang.Sml, 127u64 => Lang.Solidity,
+        128u64 => Lang.Sql, 129u64 => Lang.Starlark, 130u64 => Lang.Stylus, 131u64 => Lang.Svelte,
+        132u64 => Lang.Swift, 133u64 => Lang.SystemVerilog, 134u64 => Lang.Tcl, 135u64 => Lang.Terraform,
+        136u64 => Lang.Tex, 137u64 => Lang.Text, 138u64 => Lang.Toml, 139u64 => Lang.TypeScript,
+        140u64 => Lang.Tsx, 141u64 => Lang.Typst, 142u64 => Lang.UnrealScript, 143u64 => Lang.VimScript,
+        144u64 => Lang.Vue, 145u64 => Lang.WebAssembly, 146u64 => Lang.Wgsl, 147u64 => Lang.Wolfram,
+        148u64 => Lang.XML, 149u64 => Lang.Yacc, 150u64 => Lang.Yaml, 151u64 => Lang.Zig,
+        152u64 => Lang.Zsh, _ => Lang.Unrecognized,
+    }
+}
+
+pub fn Lang.to_s(l: Lang) -> str {
+    match l {
+        .ActionScript => "ActionScript", .Ada => "Ada", .Agda => "Agda", .AmbientTalk => "AmbientTalk",
+        .Asp => "ASP", .AspNet => "ASP.NET", .Assembly => "Assembly", .Astro => "Astro",
+        .Autoconf => "Autoconf", .Awk => "Awk", .Batch => "Batch", .Bicep => "Bicep",
+        .Blood => "Blood", .BourneShell => "Bourne Shell", .C => "C", .CCppHeader => "C/C++ Header",
+        .CMake => "CMake", .CSharp => "C#", .CShell => "C Shell", .Cairo => "Cairo",
+        .Carbon => "Carbon", .Clojure => "Clojure", .CoffeeScript => "CoffeeScript", .ColdFusion => "ColdFusion",
+        .ColdFusionScript => "ColdFusionScript", .Coq => "Coq", .Cpp => "C++", .Crystal => "Crystal",
+        .Css => "CSS", .CUDA => "CUDA", .CUDAHeader => "CUDA Header", .Cue => "CUE",
+        .D => "D", .Dart => "Dart", .DeviceTree => "DeviceTree", .Docker => "Docker",
+        .Elixir => "Elixir", .Elm => "Elm", .Erlang => "Erlang", .Fish => "Fish",
+        .FlatBuffers => "FlatBuffers", .Forth => "Forth", .FortranLegacy => "FORTRAN Legacy", .FortranModern => "FORTRAN Modern",
+        .FSharp => "F#", .GDScript => "GDScript", .Gherkin => "Gherkin", .Gleam => "Gleam",
+        .Glimmer => "Glimmer", .Glsl => "GLSL", .Go => "Go", .GraphQL => "GraphQL",
+        .Groovy => "Groovy", .Handlebars => "Handlebars", .Haskell => "Haskell", .Haxe => "Haxe",
+        .Hcl => "HCL", .Hex => "Hex", .Hlsl => "HLSL", .Html => "HTML",
+        .INI => "INI", .Idris => "Idris", .IntelHex => "Intel Hex", .Isabelle => "Isabelle",
+        .Jai => "Jai", .Java => "Java", .JavaScript => "JavaScript", .Json => "JSON",
+        .Jsonc => "JSONC", .Jsx => "Jsx", .Julia => "Julia", .Just => "Just",
+        .Kdl => "KDL", .Kotlin => "Kotlin", .Less => "Less", .LinkerScript => "LinkerScript",
+        .Lean => "Lean", .Lisp => "Lisp", .Lua => "Lua", .Luau => "Luau",
+        .Make => "Make", .Makefile => "Makefile", .Markdown => "Markdown", .Mdx => "MDX",
+        .Metal => "Metal", .Mojo => "Mojo", .Move => "Move", .Mustache => "Mustache",
+        .Nickel => "Nickel", .Nim => "Nim", .Nix => "Nix", .Nushell => "Nushell",
+        .OCaml => "OCaml", .ObjectiveC => "Objective-C", .ObjectiveCpp => "Objective-C++", .Odin => "Odin",
+        .OpenCl => "OpenCL", .Oz => "Oz", .Pascal => "Pascal", .Perl => "Perl",
+        .Php => "PHP", .Pkl => "Pkl", .Polly => "Polly", .PowerShell => "PowerShell",
+        .Prisma => "Prisma", .Prolog => "Prolog", .Protobuf => "Protobuf", .Puppet => "Puppet",
+        .PureScript => "PureScript", .Pyret => "Pyret", .Python => "Python", .Qcl => "Qcl",
+        .Qml => "Qml", .R => "R", .Raku => "Raku", .Razor => "Razor",
+        .Rego => "Rego", .ReStructuredText => "reStructuredText", .Roc => "Roc", .Ron => "RON",
+        .Ruby => "Ruby", .RubyHtml => "RubyHtml", .Rust => "Rust", .SaltStack => "SaltStack",
+        .Sass => "Sass", .Scala => "Scala", .Sml => "SML", .Solidity => "Solidity",
+        .Sql => "SQL", .Starlark => "Starlark", .Stylus => "Stylus", .Svelte => "Svelte",
+        .Swift => "Swift", .SystemVerilog => "SystemVerilog", .Tcl => "Tcl", .Terraform => "Terraform",
+        .Tex => "TeX", .Text => "Plain Text", .Toml => "Toml", .TypeScript => "TypeScript",
+        .Tsx => "Typescript JSX", .Typst => "Typst", .UnrealScript => "UnrealScript", .VimScript => "VimL",
+        .Vue => "Vue", .WebAssembly => "WebAssembly", .Wgsl => "WGSL", .Wolfram => "Wolfram",
+        .XML => "XML", .Yacc => "Yacc", .Yaml => "YAML", .Zig => "Zig",
+        .Zsh => "Z Shell", .Unrecognized => "Unrecognized",
+    }
+}
+
+/// Canonical scanner specialization chosen per language (single source of truth shared with counter.blood).
+@derive(Copy, Eq)
+pub enum ScannerKind {
+    CStyle,
+    NoComments,
+    SingleByte(u8),
+    General,
+}
+
+pub fn Lang.scanner_kind(l: Lang) -> ScannerKind {
+    match l {
+        .AmbientTalk | .Bicep | .C | .CCppHeader | .Rust | .Yacc | .ActionScript | .ColdFusionScript
+        | .Css | .Cpp | .CUDA | .CUDAHeader | .CSharp | .Dart | .DeviceTree | .FlatBuffers | .Glimmer
+        | .Glsl | .Go | .Hlsl | .Jai | .Java | .JavaScript | .Jsonc | .Jsx | .Kdl | .Kotlin | .Less
+        | .LinkerScript | .Metal | .Move | .ObjectiveC | .ObjectiveCpp | .Odin | .OpenCl | .Pkl | .Qcl
+        | .Qml | .Ron | .Sass | .Scala | .Solidity | .Swift | .SystemVerilog | .TypeScript | .Tsx
+        | .Typst | .UnrealScript | .Stylus | .Wgsl | .Haxe | .Groovy | .D => ScannerKind.CStyle,
+
+        .Text | .Markdown | .Mdx | .Json | .IntelHex | .Hex | .ReStructuredText => ScannerKind.NoComments,
+
+        .Crystal | .Docker | .Fish | .GDScript | .GraphQL | .Just | .Nickel | .Nushell | .Puppet
+        | .BourneShell | .Make | .Awk | .CShell | .Gherkin | .Makefile | .Nim | .R | .Raku | .Rego
+        | .Roc | .SaltStack | .Starlark | .Tcl | .Toml | .Yaml | .Zsh | .Elixir => ScannerKind.SingleByte(35u8),
+        .Erlang | .Tex => ScannerKind.SingleByte(37u8),
+        .FortranModern => ScannerKind.SingleByte(33u8),
+        .INI => ScannerKind.SingleByte(59u8),
+        .VimScript => ScannerKind.SingleByte(34u8),
+
+        _ => ScannerKind.General,
+    }
+}
+
+/// Comment configuration for languages handled by the general scanner.
+/// fast_kind:
+///   0 = no comments
+///   1 = single-line comments only
+///   2 = multiline comments, all start/end delimiters contain fast_b1
+///   3 = multiline comments, all start/end delimiters contain fast_b1 or fast_b2
+///   4 = general multiline comments (Handlebars, Isabelle)
+pub struct CommentConfig {
+    pub single_count: u8,
+    pub s0: str,
+    pub s1: str,
+    pub s2: str,
+    pub s3: str,
+    pub multi_count: u8,
+    pub m0_s: str,
+    pub m0_e: str,
+    pub m1_s: str,
+    pub m1_e: str,
+    pub m2_s: str,
+    pub m2_e: str,
+    pub m3_s: str,
+    pub m3_e: str,
+    pub fast_kind: u8,
+    pub fast_b1: u8,
+    pub fast_b2: u8,
+    pub sf0: u8 = 0u8,
+    pub sf1: u8 = 0u8,
+    pub sf2: u8 = 0u8,
+    pub sf3: u8 = 0u8,
+    pub has_dquote_strings: bool = false,
+}
+
+priv fn cfg_none() -> CommentConfig {
+    CommentConfig {
+        single_count: 0u8, s0: "", s1: "", s2: "", s3: "",
+        multi_count: 0u8, m0_s: "", m0_e: "", m1_s: "", m1_e: "", m2_s: "", m2_e: "", m3_s: "", m3_e: "",
+        fast_kind: 0u8, fast_b1: 0u8, fast_b2: 0u8,
+    }
+}
+
+priv fn cfg_s1(s0: str) -> CommentConfig {
+    CommentConfig {
+        single_count: 1u8, s0: s0.clone(), s1: "", s2: "", s3: "",
+        multi_count: 0u8, m0_s: "", m0_e: "", m1_s: "", m1_e: "", m2_s: "", m2_e: "", m3_s: "", m3_e: "",
+        fast_kind: 1u8, fast_b1: 0u8, fast_b2: 0u8,
+    }
+}
+
+priv fn cfg_s2(s0: str, s1: str) -> CommentConfig {
+    CommentConfig {
+        single_count: 2u8, s0: s0.clone(), s1: s1.clone(), s2: "", s3: "",
+        multi_count: 0u8, m0_s: "", m0_e: "", m1_s: "", m1_e: "", m2_s: "", m2_e: "", m3_s: "", m3_e: "",
+        fast_kind: 1u8, fast_b1: 0u8, fast_b2: 0u8,
+    }
+}
+
+priv fn cfg_m1_b1(m0_s: str, m0_e: str, b1: u8) -> CommentConfig {
+    CommentConfig {
+        single_count: 0u8, s0: "", s1: "", s2: "", s3: "",
+        multi_count: 1u8, m0_s: m0_s.clone(), m0_e: m0_e.clone(), m1_s: "", m1_e: "", m2_s: "", m2_e: "", m3_s: "", m3_e: "",
+        fast_kind: 2u8, fast_b1: b1, fast_b2: 0u8,
+    }
+}
+
+priv fn cfg_m1_b2(m0_s: str, m0_e: str, b1: u8, b2: u8) -> CommentConfig {
+    CommentConfig {
+        single_count: 0u8, s0: "", s1: "", s2: "", s3: "",
+        multi_count: 1u8, m0_s: m0_s.clone(), m0_e: m0_e.clone(), m1_s: "", m1_e: "", m2_s: "", m2_e: "", m3_s: "", m3_e: "",
+        fast_kind: 3u8, fast_b1: b1, fast_b2: b2,
+    }
+}
+
+priv fn cfg_s1_m1_b1(s0: str, m0_s: str, m0_e: str, b1: u8) -> CommentConfig {
+    CommentConfig {
+        single_count: 1u8, s0: s0.clone(), s1: "", s2: "", s3: "",
+        multi_count: 1u8, m0_s: m0_s.clone(), m0_e: m0_e.clone(), m1_s: "", m1_e: "", m2_s: "", m2_e: "", m3_s: "", m3_e: "",
+        fast_kind: 2u8, fast_b1: b1, fast_b2: 0u8,
+    }
+}
+
+priv fn cfg_s1_m1_b2(s0: str, m0_s: str, m0_e: str, b1: u8, b2: u8) -> CommentConfig {
+    CommentConfig {
+        single_count: 1u8, s0: s0.clone(), s1: "", s2: "", s3: "",
+        multi_count: 1u8, m0_s: m0_s.clone(), m0_e: m0_e.clone(), m1_s: "", m1_e: "", m2_s: "", m2_e: "", m3_s: "", m3_e: "",
+        fast_kind: 3u8, fast_b1: b1, fast_b2: b2,
+    }
+}
+
+priv fn first_byte_or(s: str, fallback: u8) -> u8 {
+    if s.len() > 0u64 { s.byte(0u64) } else { fallback }
+}
+
+priv fn lang_has_dquote_strings(lang: Lang) -> bool {
+    match lang {
+        .Astro | .Html | .Polly | .RubyHtml | .Svelte | .Vue | .XML | .ColdFusion
+        | .AspNet | .Razor | .Handlebars | .Mustache | .Forth | .Isabelle => false,
+        _ => true,
+    }
+}
+
+pub fn comment_config_for_lang(lang: Lang) -> CommentConfig {
+    let c: CommentConfig = comment_config_raw(lang)
+    let f0: u8 = first_byte_or(c.s0, 0u8)
+    let f1: u8 = first_byte_or(c.s1, f0)
+    let f2: u8 = first_byte_or(c.s2, f0)
+    let f3: u8 = first_byte_or(c.s3, f0)
+    CommentConfig { sf0: f0, sf1: f1, sf2: f2, sf3: f3, has_dquote_strings: lang_has_dquote_strings(lang), ..c }
+}
+
+priv fn comment_config_raw(lang: Lang) -> CommentConfig {
+    match lang {
+        .Ada => cfg_s1("--"),
+        .Batch => cfg_s1("REM"),
+        .Blood | .Cairo | .Carbon | .Cue | .Gleam | .Prisma | .Protobuf | .Zig => cfg_s1("//"),
+
+        .Asp => cfg_s2("'", "REM"),
+        .Autoconf => cfg_s2("#", "dnl"),
+        .Clojure => cfg_s2(";", "#"),
+        .FortranLegacy => CommentConfig {
+            single_count: 4u8, s0: "c", s1: "C", s2: "!", s3: "*",
+            multi_count: 0u8, m0_s: "", m0_e: "", m1_s: "", m1_e: "", m2_s: "", m2_e: "", m3_s: "", m3_e: "",
+            fast_kind: 1u8, fast_b1: 0u8, fast_b2: 0u8,
+        },
+
+        .Terraform | .Nix | .Assembly => cfg_s1_m1_b1("#", "/*", "*/", 42u8),
+        .Oz | .Prolog => cfg_s1_m1_b1("%", "/*", "*/", 42u8),
+        .Sql => cfg_s1_m1_b1("--", "/*", "*/", 42u8),
+        .Php | .Hcl => CommentConfig {
+            single_count: 2u8, s0: "#", s1: "//", s2: "", s3: "",
+            multi_count: 1u8, m0_s: "/*", m0_e: "*/", m1_s: "", m1_e: "", m2_s: "", m2_e: "", m3_s: "", m3_e: "",
+            fast_kind: 2u8, fast_b1: 42u8, fast_b2: 0u8,
+        },
+
+        .Coq | .Sml | .Wolfram | .OCaml => cfg_m1_b1("(*", "*)", 42u8),
+        .FSharp => cfg_s1_m1_b1("//", "(*", "*)", 42u8),
+
+        .Astro | .Html | .Polly | .RubyHtml | .Svelte | .Vue | .XML => cfg_m1_b1("<!--", "-->", 45u8),
+        .ColdFusion => cfg_m1_b1("<!---", "--->", 45u8),
+        .AspNet => CommentConfig {
+            single_count: 0u8, s0: "", s1: "", s2: "", s3: "",
+            multi_count: 2u8, m0_s: "<!--", m0_e: "-->", m1_s: "<%--", m1_e: "-->", m2_s: "", m2_e: "", m3_s: "", m3_e: "",
+            fast_kind: 2u8, fast_b1: 45u8, fast_b2: 0u8,
+        },
+        .Razor => CommentConfig {
+            single_count: 0u8, s0: "", s1: "", s2: "", s3: "",
+            multi_count: 2u8, m0_s: "<!--", m0_e: "-->", m1_s: "@*", m1_e: "*@", m2_s: "", m2_e: "", m3_s: "", m3_e: "",
+            fast_kind: 3u8, fast_b1: 45u8, fast_b2: 42u8,
+        },
+        .Handlebars => CommentConfig {
+            single_count: 0u8, s0: "", s1: "", s2: "", s3: "",
+            multi_count: 2u8, m0_s: "<!--", m0_e: "-->", m1_s: "{{!", m1_e: "}}", m2_s: "", m2_e: "", m3_s: "", m3_e: "",
+            fast_kind: 4u8, fast_b1: 0u8, fast_b2: 0u8,
+        },
+
+        .Haskell | .Idris | .Agda | .PureScript | .Elm => cfg_s1_m1_b1("--", "{-", "-}", 45u8),
+        .Lean => cfg_s1_m1_b1("--", "/-", "-/", 45u8),
+
+        .CMake => cfg_s1_m1_b2("#", "#[[", "]]", 91u8, 93u8),
+        .Lua | .Luau => cfg_s1_m1_b2("--", "--[[", "]]", 91u8, 93u8),
+        .CoffeeScript => cfg_s1_m1_b1("#", "###", "###", 35u8),
+        .PowerShell => cfg_s1_m1_b1("#", "<#", "#>", 35u8),
+        .Forth => cfg_s1_m1_b2("\\", "(", ")", 40u8, 41u8),
+        .Julia => cfg_s1_m1_b1("#", "#=", "=#", 61u8),
+        .Perl => cfg_s1_m1_b1("#", "=pod", "=cut", 61u8),
+        .Ruby => cfg_s1_m1_b1("#", "=begin", "=end", 61u8),
+        .Lisp => cfg_s1_m1_b1(";", "#|", "|#", 124u8),
+        .Pyret => cfg_s1_m1_b1("#", "#|", "|#", 124u8),
+        .Python | .Mojo => cfg_s1_m1_b1("#", "'''", "'''", 39u8),
+        .WebAssembly => cfg_s1_m1_b1(";;", "(;", ";)", 59u8),
+        .Mustache => cfg_m1_b2("{{!", "}}", 123u8, 125u8),
+        .Pascal => CommentConfig {
+            single_count: 2u8, s0: "//", s1: "(*", s2: "", s3: "",
+            multi_count: 1u8, m0_s: "{", m0_e: "}", m1_s: "", m1_e: "", m2_s: "", m2_e: "", m3_s: "", m3_e: "",
+            fast_kind: 3u8, fast_b1: 123u8, fast_b2: 125u8,
+        },
+        .Isabelle => CommentConfig {
+            single_count: 1u8, s0: "--", s1: "", s2: "", s3: "",
+            multi_count: 4u8,
+            m0_s: "{*", m0_e: "*}",
+            m1_s: "(*", m1_e: "*)",
+            m2_s: "‹", m2_e: "›",
+            m3_s: "\\<open>", m3_e: "\\<close>",
+            fast_kind: 4u8, fast_b1: 0u8, fast_b2: 0u8,
+        },
+
+        _ => cfg_none(),
+    }
+}

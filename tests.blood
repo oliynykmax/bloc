@@ -1,0 +1,177 @@
+namespace bloc
+
+priv const LOC_TEST_DATA: str = "/home/dev/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/loc-0.5.0/tests/data"
+
+priv fn same_counts(a: Count, code: u32, blank: u32, comment: u32, lines: u32) -> bool {
+    a.code == code && a.blank == blank && a.comment == comment && a.lines == lines
+}
+
+priv fn count_test_file(name: str) -> Count needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path: str = "${LOC_TEST_DATA}/${name}"
+    let data: Vec<u8> = std.sys.Fs.read(path)?
+    let nc: NameClass = classify_basename(name)
+    let lang: Lang = match nc {
+        .Known(l) => l,
+        .NeedShebang => {
+            let s: Lang = lang_from_shebang_bytes(data.view_of())
+            if s != Lang.Unrecognized { s } else { lang_from_ext_slice(name) }
+        }
+        .Unknown => Lang.Unrecognized,
+    }
+    count_bytes(data.view_of(), lang)
+}
+
+test "count_all_upstream_test_files" {
+    provide { std.sys.Host } {
+        assert same_counts(count_test_file("plasma.c")?, 32032u32, 8848u32, 3792u32, 44672u32)
+        assert same_counts(count_test_file("fe25519.c")?, 278u32, 51u32, 8u32, 337u32)
+        assert same_counts(count_test_file("ebcdic.c")?, 165u32, 18u32, 101u32, 284u32)
+        assert same_counts(count_test_file("dumb.c")?, 2u32, 0u32, 3u32, 5u32)
+        assert same_counts(count_test_file("ipl_funcs.c")?, 25u32, 6u32, 43u32, 74u32)
+        assert same_counts(count_test_file("lua.lua")?, 7u32, 1u32, 8u32, 16u32)
+        assert same_counts(count_test_file("test.rb")?, 2u32, 0u32, 2u32, 4u32)
+        assert same_counts(count_test_file("ocaml.ml")?, 3u32, 4u32, 6u32, 13u32)
+        assert same_counts(count_test_file("ada.ada")?, 4u32, 0u32, 3u32, 7u32)
+        assert same_counts(count_test_file("gherkin.feature")?, 8u32, 2u32, 2u32, 12u32)
+        assert same_counts(count_test_file("test.groovy")?, 6u32, 1u32, 10u32, 17u32)
+        assert same_counts(count_test_file("test.tf")?, 65u32, 13u32, 11u32, 89u32)
+        assert same_counts(count_test_file("zig.zig")?, 5u32, 2u32, 2u32, 9u32)
+        assert same_counts(count_test_file("test.nix")?, 3u32, 2u32, 3u32, 8u32)
+        assert same_counts(count_test_file("test.ps1")?, 2u32, 1u32, 6u32, 9u32)
+        assert same_counts(count_test_file("test.handlebars")?, 2u32, 0u32, 2u32, 4u32)
+        assert same_counts(count_test_file("nested-comments.hs")?, 2u32, 4u32, 8u32, 14u32)
+        assert same_counts(count_test_file("python_no_extension")?, 2u32, 2u32, 2u32, 6u32)
+    }
+}
+
+test "cli_flags_and_suggestions" {
+    assert edit_distance("cod", "code") == 1u64
+    assert edit_distance("languag", "language") == 1u64
+
+    let r1: CliAction = parse_args_with_config(["--sort", "cod"], UserConfig.empty())
+    match r1 {
+        .ExitOk(msg) => assert msg.contains("perhaps you meant 'Code'?")
+        _ => assert false
+    }
+
+    let r2: CliAction = parse_args_with_config(["--files", "--sort", "language"], UserConfig.empty())
+    match r2 {
+        .ExitOk(msg) => assert msg.contains("cannot sort by Language or Files when --files is present")
+        _ => assert false
+    }
+
+    let r3: CliAction = parse_args_with_config(["-o", "json", "-t", "Blood,rs", "--hidden", "--no-ignore", "--exclude-dir", "target", "-d", "2", "--bytes", "--commas", "--compact", "src"], UserConfig.empty())
+    match r3 {
+        .Run(cfg) => {
+            assert cfg.output == OutputFormat.Json
+            assert !cfg.use_ignore
+            assert !cfg.ignore_hidden
+            assert cfg.show_bytes
+            assert cfg.commas
+            assert cfg.compact
+            assert cfg.max_depth == .Some(2u64)
+            assert cfg.exclude_dirs.len() == 1u64
+            assert cfg.exclude_dirs[0u64] == "target"
+            assert cfg.lang_filter is .Some(_)
+            if cfg.lang_filter is .Some(mask) {
+                assert mask[Lang.Blood.index()]
+                assert mask[Lang.Rust.index()]
+                assert !mask[Lang.C.index()]
+            }
+        }
+        _ => assert false
+    }
+
+    let r4: CliAction = parse_args_with_config(["--languages"], UserConfig.empty())
+    match r4 {
+        .ExitOk(msg) => {
+            assert msg.contains("Blood\n")
+            assert msg.contains("Gleam\n")
+            assert msg.contains("Rust\n")
+        }
+        _ => assert false
+    }
+}
+
+test "binary_and_utf8_rejection" {
+    let bad_utf8: [u8; 4] = [0xFFu8, 0xFEu8, 0x0Au8, 0x41u8]
+    assert count_bytes(bad_utf8, Lang.C) == Count.zero()
+
+    let has_nul: [u8; 6] = [97u8, 61u8, 49u8, 0u8, 10u8, 98u8]
+    assert count_bytes(has_nul, Lang.C) == Count.zero()
+}
+
+test "string_literal_aware_comments" {
+    let c_src: str = "const char *s = \"/*\";\nint x = 1;\n// real comment\n"
+    let c: Count = count_bytes(c_src, Lang.C)
+    assert same_counts(c, 2u32, 0u32, 1u32, 3u32)
+    assert c.bytes == c_src.len()
+
+    let lua_src: str = "local s = \"--[[\"\nlocal x = 1\n-- comment\n"
+    let lc: Count = count_bytes(lua_src, Lang.Lua)
+    assert same_counts(lc, 2u32, 0u32, 1u32, 3u32)
+}
+
+test "embedded_markdown_and_vue" {
+    let md: str = "# Title\n\n```rust\n// hi\nfn main() {}\n```\n"
+    let (host, emb) = count_bytes_with_embedded(md, Lang.Markdown)
+    assert same_counts(host, 3u32, 1u32, 0u32, 4u32)
+    assert emb.len() == 1u64
+    let (el, ec) = emb[0u64]
+    assert el == Lang.Rust
+    assert same_counts(ec, 1u32, 0u32, 1u32, 2u32)
+
+    let vue: str = "<template><div>hi</div></template>\n<script lang=\"ts\">\n// comment\nconst x = 1;\n</script>\n<style lang=\"scss\">\n/* c */\n.a { color: red; }\n</style>\n"
+    let (vh, vemb) = count_bytes_with_embedded(vue, Lang.Vue)
+    assert vh.lines > 0u32
+    assert vemb.len() == 2u64
+    let (l0, c0) = vemb[0u64]
+    let (l1, c1) = vemb[1u64]
+    assert l0 == Lang.TypeScript
+    assert same_counts(c0, 1u32, 0u32, 1u32, 2u32)
+    assert l1 == Lang.Sass
+    assert same_counts(c1, 1u32, 0u32, 1u32, 2u32)
+}
+
+test "bloc_toml_custom_languages" {
+    let toml: str = "hidden = true\nexclude_dirs = [\"vendor\", \"dist\"]\n\n[[languages]]\nname = \"MyLang\"\nextensions = [\"myl\", \".mylang\"]\nline_comment = \"//\"\nblock_start = \"/*\"\nblock_end = \"*/\"\n"
+    let ucfg: UserConfig = parse_user_config(toml)
+    assert ucfg.hidden == .Some(true)
+    assert ucfg.exclude_dirs.len() == 2u64
+    assert ucfg.custom_langs.len() == 1u64
+    assert ucfg.custom_langs[0u64].name == "MyLang"
+    assert match_custom_lang(ucfg.custom_langs, b"hello.myl") == .Some(0u64)
+    assert match_custom_lang(ucfg.custom_langs, b"hello.MYLANG") == .Some(0u64)
+    let mc: Count = count_bytes_with_config("// c\nlet x = 1\n", ucfg.custom_langs[0u64].config)
+    assert same_counts(mc, 1u32, 0u32, 1u32, 2u32)
+}
+
+test "special_filenames_and_modern_languages" {
+    assert classify_basename(b"Makefile") == NameClass.Known(Lang.Makefile)
+    assert classify_basename(b"GNUmakefile") == NameClass.Known(Lang.Makefile)
+    assert classify_basename(b"Dockerfile") == NameClass.Known(Lang.Docker)
+    assert classify_basename(b"CMakeLists.txt") == NameClass.Known(Lang.CMake)
+    assert classify_basename(b"justfile") == NameClass.Known(Lang.Just)
+    assert classify_basename(b"BUILD") == NameClass.Known(Lang.Starlark)
+    assert classify_basename(b".gitignore") == NameClass.NeedShebang
+
+    assert classify_basename(b"main.blood") == NameClass.Known(Lang.Blood)
+    assert classify_basename(b"app.gleam") == NameClass.Known(Lang.Gleam)
+    assert classify_basename(b"comp.gts") == NameClass.Known(Lang.Glimmer)
+    assert classify_basename(b"kernel.mojo") == NameClass.Known(Lang.Mojo)
+    assert classify_basename(b"engine.odin") == NameClass.Known(Lang.Odin)
+    assert classify_basename(b"Page.svelte") == NameClass.Known(Lang.Svelte)
+    assert classify_basename(b"App.vue") == NameClass.Known(Lang.Vue)
+    assert classify_basename(b"index.astro") == NameClass.Known(Lang.Astro)
+    assert classify_basename(b"shader.wgsl") == NameClass.Known(Lang.Wgsl)
+    assert classify_basename(b"schema.graphql") == NameClass.Known(Lang.GraphQL)
+    assert classify_basename(b"paper.typ") == NameClass.Known(Lang.Typst)
+    assert classify_basename(b"script.nu") == NameClass.Known(Lang.Nushell)
+    assert classify_basename(b"mod.mts") == NameClass.Known(Lang.TypeScript)
+    assert classify_basename(b"util.cjs") == NameClass.Known(Lang.JavaScript)
+
+    let blood_src: str = "// comment\nlet x = 1\n\n/* not a comment */\n"
+    let bc: Count = count_bytes(blood_src, Lang.Blood)
+    assert same_counts(bc, 2u32, 1u32, 1u32, 4u32)
+    assert bc.bytes == blood_src.len()
+}

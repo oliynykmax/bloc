@@ -1,0 +1,37 @@
+namespace bloc
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, walk.DarwinBulkSys } {
+        let args: Vec<str> = std.os.args()
+        let user_cfg: UserConfig = match load_user_config(find_config_path_arg(args)) {
+            .Ok(c) => move c,
+            .Err(msg) => {
+                std.sys.Stdio.write_out(msg)?
+                std.os.exit(1u8)
+                UserConfig.empty()
+            }
+        }
+        match parse_args_with_config(args, user_cfg) {
+            .ExitOk(msg) => {
+                std.sys.Stdio.write_out(msg)?
+            }
+            .ExitErr(msg, code) => {
+                std.sys.Stdio.write_out(msg)?
+                std.os.exit(code)
+            }
+            .Run(cfg) => {
+                let fopts: FormatOpts = FormatOpts {
+                    sort: cfg.sort,
+                    output: cfg.output,
+                    by_file: cfg.by_file,
+                    show_bytes: cfg.show_bytes,
+                    commas: cfg.commas,
+                    compact: cfg.compact,
+                }
+                let res: WalkResult = run_walk(cfg)
+                let out: std.bytes.Bytes = format_output(res.totals, move res.files, fopts, cfg.custom_langs)
+                std.sys.Stdio.write_out(out.view_of())?
+            }
+        }
+    }
+}

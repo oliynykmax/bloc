@@ -1,0 +1,236 @@
+namespace bloc
+
+pub const MAX_CUSTOM_LANGS: u64 = 32u64
+pub const TOTAL_LANG_SLOTS: u64 = RECOGNIZED_LANG_COUNT + MAX_CUSTOM_LANGS
+
+pub struct CustomLang {
+    pub name: str,
+    pub extensions: Vec<str>,
+    pub config: CommentConfig,
+}
+
+pub struct UserConfig {
+    pub hidden: Option<bool> = .None,
+    pub no_ignore: Option<bool> = .None,
+    pub exclude_dirs: Vec<str> = [],
+    pub sort: Option<str> = .None,
+    pub custom_langs: Vec<CustomLang> = [],
+}
+
+pub fn UserConfig.empty() -> UserConfig {
+    UserConfig { hidden: .None, no_ignore: .None, exclude_dirs: [], sort: .None, custom_langs: [] }
+}
+
+priv fn strip_toml_comment(line: str) -> str {
+    let b: [u8] = line
+    let in_str: bool = false
+    for i in 0..b.len {
+        let ch: u8 = b[i]
+        if in_str {
+            if ch == 92u8 { continue }
+            if ch == 34u8 { in_str = false }
+        } else {
+            if ch == 34u8 { in_str = true }
+            else if ch == 35u8 { return line[0u64..i].trim() }
+        }
+    }
+    line.trim()
+}
+
+priv fn unquote_toml_str(s: str) -> str {
+    let t: str = s.trim()
+    if t.len() >= 2u64 && ((t.byte(0u64) == 34u8 && t.byte(t.len() - 1u64) == 34u8)
+        || (t.byte(0u64) == 39u8 && t.byte(t.len() - 1u64) == 39u8))
+    {
+        return t[1u64..t.len() - 1u64].clone()
+    }
+    t
+}
+
+priv fn parse_toml_str_array(raw: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let t: str = raw.trim()
+    if t.len() < 2u64 || t.byte(0u64) != 91u8 || t.byte(t.len() - 1u64) != 93u8 {
+        return out
+    }
+    let inner: str = t[1u64..t.len() - 1u64].clone()
+    let parts: Vec<str> = inner.split(",")
+    for i in 0..parts.len() {
+        let item: str = unquote_toml_str(parts[i])
+        if item.len() > 0u64 {
+            out.push(item)
+        }
+    }
+    out
+}
+
+priv fn build_custom_comment_config(line_c: str, block_s: str, block_e: str) -> CommentConfig {
+    let has_s: bool = line_c.len() > 0u64
+    let has_m: bool = block_s.len() > 0u64 && block_e.len() > 0u64
+    let fk: u8 = if !has_s && !has_m { 0u8 } else if !has_m { 1u8 } else { 4u8 }
+    let f0: u8 = if has_s { line_c.byte(0u64) } else { 0u8 }
+    CommentConfig {
+        single_count: if has_s { 1u8 } else { 0u8 },
+        s0: line_c.clone(), s1: "", s2: "", s3: "",
+        multi_count: if has_m { 1u8 } else { 0u8 },
+        m0_s: block_s.clone(), m0_e: block_e.clone(),
+        m1_s: "", m1_e: "", m2_s: "", m2_e: "", m3_s: "", m3_e: "",
+        fast_kind: fk, fast_b1: 0u8, fast_b2: 0u8,
+        sf0: f0, sf1: f0, sf2: f0, sf3: f0,
+        has_dquote_strings: true,
+    }
+}
+
+priv fn flush_custom_lang(
+    mut dst: Vec<CustomLang>,
+    name: str,
+    exts: Vec<str>,
+    line_c: str,
+    block_s: str,
+    block_e: str,
+) {
+    if name.len() == 0u64 || exts.len() == 0u64 || dst.len() >= MAX_CUSTOM_LANGS { return }
+    let norm_exts: Vec<str> = Vec.with_capacity<str>(exts.len())
+    for i in 0..exts.len() {
+        let e: str = exts[i]
+        let trimmed: str = if e.starts_with(".") { e[1u64..e.len()].clone() } else { e.clone() }
+        if trimmed.len() > 0u64 {
+            norm_exts.push(std.text.ascii_lower_str(trimmed))
+        }
+    }
+    if norm_exts.len() == 0u64 { return }
+    dst.push(CustomLang {
+        name: name.clone(),
+        extensions: norm_exts,
+        config: build_custom_comment_config(line_c, block_s, block_e),
+    })
+}
+
+/// Parse a `bloc.toml` configuration string into `UserConfig`.
+pub fn parse_user_config(text: str) -> UserConfig {
+    let cfg: UserConfig = UserConfig.empty()
+    let in_lang: bool = false
+    let cur_name: str = ""
+    let cur_exts: Vec<str> = []
+    let cur_line_c: str = ""
+    let cur_block_s: str = ""
+    let cur_block_e: str = ""
+
+    let lines: Vec<str> = text.lines()
+    for i in 0..lines.len() {
+        let line: str = strip_toml_comment(lines[i])
+        if line.len() == 0u64 { continue }
+        if line == "[[languages]]" {
+            if in_lang {
+                flush_custom_lang(mut cfg.custom_langs, cur_name, cur_exts, cur_line_c, cur_block_s, cur_block_e)
+            }
+            in_lang = true
+            cur_name = ""
+            cur_exts = []
+            cur_line_c = ""
+            cur_block_s = ""
+            cur_block_e = ""
+            continue
+        }
+        if line.starts_with("[") {
+            if in_lang {
+                flush_custom_lang(mut cfg.custom_langs, cur_name, cur_exts, cur_line_c, cur_block_s, cur_block_e)
+                in_lang = false
+            }
+            continue
+        }
+        let eq_opt: Option<u64> = try { .Some(line.find("=")?) } catch { NotFound {} => .None }
+        let .Some(eq) = eq_opt else { continue }
+        let key: str = line[0u64..eq].trim()
+        let val: str = line[eq + 1u64..line.len()].trim()
+
+        if in_lang {
+            if key == "name" { cur_name = unquote_toml_str(val) }
+            else if key == "extensions" { cur_exts = parse_toml_str_array(val) }
+            else if key == "line_comment" { cur_line_c = unquote_toml_str(val) }
+            else if key == "block_start" { cur_block_s = unquote_toml_str(val) }
+            else if key == "block_end" { cur_block_e = unquote_toml_str(val) }
+        } else {
+            if key == "hidden" {
+                if val == "true" { cfg.hidden = .Some(true) }
+                else if val == "false" { cfg.hidden = .Some(false) }
+            } else if key == "no_ignore" {
+                if val == "true" { cfg.no_ignore = .Some(true) }
+                else if val == "false" { cfg.no_ignore = .Some(false) }
+            } else if key == "sort" {
+                cfg.sort = .Some(unquote_toml_str(val))
+            } else if key == "exclude_dirs" {
+                let dirs: Vec<str> = parse_toml_str_array(val)
+                for d in move dirs { cfg.exclude_dirs.push(d) }
+            }
+        }
+    }
+    if in_lang {
+        flush_custom_lang(mut cfg.custom_langs, cur_name, cur_exts, cur_line_c, cur_block_s, cur_block_e)
+    }
+    cfg
+}
+
+/// Load `bloc.toml` from an explicit `--config` path, or auto-discover `./bloc.toml` if present.
+pub fn load_user_config(explicit_path: Option<str>) -> Result<UserConfig, str> needs { std.sys.Fs } {
+    match explicit_path {
+        .Some(p) => {
+            let txt: Result<str, str> = try {
+                .Ok(std.sys.Fs.read_text(p)?)
+            } catch {
+                std.sys.IoError { .. } => .Err("Error: could not read config file '${p}'\n"),
+                std.Malformed { .. } => .Err("Error: config file '${p}' is not valid UTF-8\n"),
+            }
+            match txt {
+                .Ok(s) => .Ok(parse_user_config(s)),
+                .Err(e) => .Err(e),
+            }
+        }
+        .None => {
+            let has_default: bool = try { std.sys.Fs.exists("bloc.toml")? } catch { std.sys.IoError { .. } => false }
+            if !has_default { return .Ok(UserConfig.empty()) }
+            let txt: Option<str> = try { .Some(std.sys.Fs.read_text("bloc.toml")?) } catch {
+                std.sys.IoError { .. } | std.Malformed { .. } => .None,
+            }
+            match txt {
+                .Some(s) => .Ok(parse_user_config(s)),
+                .None => .Ok(UserConfig.empty()),
+            }
+        }
+    }
+}
+
+/// Match a file's basename against custom language extensions (case-insensitive).
+@overflow(wrap)
+pub fn match_custom_lang(custom_langs: [CustomLang], leaf: [u8]) -> Option<u64> {
+    if custom_langs.len == 0u64 { return .None }
+    let n: u64 = leaf.len
+    let i: u64 = n
+    while i > 1u64 {
+        i -= 1u64
+        if leaf[i] == 46u8 {
+            let ext: str = std.text.ascii_lower_str(std.text.from_utf8_lossy(leaf[i + 1u64..n]))
+            for k in 0..custom_langs.len {
+                for j in 0..custom_langs[k].extensions.len() {
+                    if custom_langs[k].extensions[j] == ext {
+                        return .Some(k)
+                    }
+                }
+            }
+            return .None
+        }
+    }
+    .None
+}
+
+/// Resolve a slot index (`0..TOTAL_LANG_SLOTS`) to its display name.
+pub fn lang_slot_name(slot: u64, custom_langs: [CustomLang]) -> str {
+    if slot < RECOGNIZED_LANG_COUNT {
+        return lang_from_index(slot).to_s()
+    }
+    let ci: u64 = slot - RECOGNIZED_LANG_COUNT
+    if ci < custom_langs.len {
+        return custom_langs[ci].name.clone()
+    }
+    "Unrecognized"
+}

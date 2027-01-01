@@ -1,0 +1,450 @@
+namespace bloc
+
+priv const LINESEP: str = "--------------------------------------------------------------------------------\n"
+priv const LINESEP_BYTES: str = "---------------------------------------------------------------------------------------------\n"
+
+@derive(Copy)
+pub struct FormatOpts {
+    pub sort: Sort,
+    pub output: OutputFormat,
+    pub by_file: bool,
+    pub show_bytes: bool,
+    pub commas: bool,
+    pub compact: bool,
+}
+
+priv fn push_spaces(mut out: std.bytes.Bytes, count: u64) {
+    let i: u64 = 0u64
+    while i < count {
+        out.push_byte(32u8)
+        i += 1u64
+    }
+}
+
+priv fn push_left_padded(mut out: std.bytes.Bytes, s: str, width: u64) {
+    out.push_str(s)
+    if s.len() < width {
+        push_spaces(mut out, width - s.len())
+    }
+}
+
+priv fn push_str_right(mut out: std.bytes.Bytes, s: str, width: u64) {
+    if s.len() < width {
+        push_spaces(mut out, width - s.len())
+    }
+    out.push_str(s)
+}
+
+priv fn format_u64_commas(val: u64) -> str {
+    let raw: std.bytes.Bytes = std.bytes.Bytes.with_capacity(24u64)
+    raw.push_u64(val)
+    let b: [u8] = raw.view_of()
+    let n: u64 = b.len
+    if n <= 3u64 {
+        return try { std.bytes.Bytes.into_str(move raw)? } catch { std.Malformed { .. } => "0" }
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(n + n / 3u64)
+    let rem: u64 = n % 3u64
+    let i: u64 = 0u64
+    if rem > 0u64 {
+        out.push_bytes(b[0u64..rem])
+        i = rem
+    }
+    while i < n {
+        if i > 0u64 { out.push_byte(44u8) }
+        out.push_bytes(b[i..i + 3u64])
+        i += 3u64
+    }
+    try { std.bytes.Bytes.into_str(move out)? } catch { std.Malformed { .. } => "0" }
+}
+
+priv fn push_num_right(mut out: std.bytes.Bytes, val: u64, width: u64, commas: bool) {
+    if commas {
+        let s: str = format_u64_commas(val)
+        push_str_right(mut out, s, width)
+        return
+    }
+    let tmp: std.bytes.Bytes = std.bytes.Bytes.with_capacity(20u64)
+    tmp.push_u64(val)
+    let digits: u64 = tmp.len()
+    if digits < width {
+        push_spaces(mut out, width - digits)
+    }
+    out.push_bytes(tmp.view_of())
+}
+
+priv fn push_sep(mut out: std.bytes.Bytes, opts: FormatOpts) {
+    if opts.compact { return }
+    if opts.show_bytes { out.push_str(LINESEP_BYTES) } else { out.push_str(LINESEP) }
+}
+
+priv fn push_header(mut out: std.bytes.Bytes, opts: FormatOpts) {
+    let w_files: u64 = if opts.compact { 7u64 } else { 8u64 }
+    let w_num: u64 = if opts.compact { 10u64 } else { 12u64 }
+    push_sep(mut out, opts)
+    out.push_byte(32u8)
+    push_left_padded(mut out, "Language", 17u64)
+    out.push_byte(32u8)
+    push_str_right(mut out, "Files", w_files)
+    out.push_byte(32u8)
+    push_str_right(mut out, "Lines", w_num)
+    out.push_byte(32u8)
+    push_str_right(mut out, "Blank", w_num)
+    out.push_byte(32u8)
+    push_str_right(mut out, "Comment", w_num)
+    out.push_byte(32u8)
+    push_str_right(mut out, "Code", w_num)
+    if opts.show_bytes {
+        out.push_byte(32u8)
+        push_str_right(mut out, "Bytes", w_num)
+    }
+    out.push_byte(10u8)
+    push_sep(mut out, opts)
+}
+
+priv fn push_lang_row(mut out: std.bytes.Bytes, name: str, files: u32, c: Count, opts: FormatOpts) {
+    let w_files: u64 = if opts.compact { 7u64 } else { 8u64 }
+    let w_num: u64 = if opts.compact { 10u64 } else { 12u64 }
+    out.push_byte(32u8)
+    push_left_padded(mut out, name, 17u64)
+    out.push_byte(32u8)
+    push_num_right(mut out, files.to_u64(), w_files, opts.commas)
+    out.push_byte(32u8)
+    push_num_right(mut out, c.lines.to_u64(), w_num, opts.commas)
+    out.push_byte(32u8)
+    push_num_right(mut out, c.blank.to_u64(), w_num, opts.commas)
+    out.push_byte(32u8)
+    push_num_right(mut out, c.comment.to_u64(), w_num, opts.commas)
+    out.push_byte(32u8)
+    push_num_right(mut out, c.code.to_u64(), w_num, opts.commas)
+    if opts.show_bytes {
+        out.push_byte(32u8)
+        push_num_right(mut out, c.bytes, w_num, opts.commas)
+    }
+    out.push_byte(10u8)
+}
+
+@inline
+priv fn utf8_char_step(b0: u8) -> u64 {
+    if b0 < 0x80u8 { 1u64 } else if (b0 & 0xE0u8) == 0xC0u8 { 2u64 } else if (b0 & 0xF0u8) == 0xE0u8 { 3u64 } else { 4u64 }
+}
+
+/// Match Rust loc's `last_n_chars(s, 25)` (character-based truncation from left).
+priv fn push_last_n_chars_left_padded(mut out: std.bytes.Bytes, s: str, width: u64) {
+    let b: [u8] = s
+    if b.len <= width {
+        out.push_str(s)
+        if b.len < width {
+            push_spaces(mut out, width - b.len)
+        }
+        return
+    }
+    if std.bytes.find_non_ascii(b, 0u64, b.len) == b.len {
+        out.push_bytes(b[b.len - width..b.len])
+        return
+    }
+    let skip_chars: u64 = b.len - width
+    let char_idx: u64 = 0u64
+    let byte_idx: u64 = 0u64
+    while byte_idx < b.len && char_idx < skip_chars {
+        byte_idx += utf8_char_step(b[byte_idx])
+        char_idx += 1u64
+    }
+    let tail: [u8] = if byte_idx < b.len { b[byte_idx..b.len] } else { b"" }
+    out.push_bytes(tail)
+    let tail_chars: u64 = 0u64
+    let k: u64 = 0u64
+    while k < tail.len {
+        k += utf8_char_step(tail[k])
+        tail_chars += 1u64
+    }
+    if tail_chars < width {
+        push_spaces(mut out, width - tail_chars)
+    }
+}
+
+priv struct LangSummaryRow {
+    name: str,
+    total: LangTotal,
+}
+
+priv fn cmp_u64_desc(a: u64, b: u64) -> std.Ordering {
+    if b < a { std.Ordering.Less } else if b > a { std.Ordering.Greater } else { std.Ordering.Equal }
+}
+
+priv fn cmp_str_asc(a: str, b: str) -> std.Ordering {
+    std.bytes.cmp(a, b)
+}
+
+priv fn collect_sorted_rows(totals_arr: [LangTotal], sort: Sort, custom_langs: [CustomLang]) -> (Vec<LangSummaryRow>, u32, Count) {
+    let rows: Vec<LangSummaryRow> = Vec.with_capacity<LangSummaryRow>(32u64)
+    let grand_files: u32 = 0u32
+    let grand: Count = Count.zero()
+
+    for i in 0..TOTAL_LANG_SLOTS {
+        let t: LangTotal = totals_arr[i]
+        if t.files > 0u32 || t.count.lines > 0u32 {
+            rows.push(LangSummaryRow { name: lang_slot_name(i, custom_langs), total: t })
+            grand_files += t.files
+            grand.merge(t.count)
+        }
+    }
+
+    match sort {
+        .Language => rows.sort_by(|a: LangSummaryRow, b: LangSummaryRow| -> std.Ordering { cmp_str_asc(a.name, b.name) }),
+        .Files => rows.sort_by(|a: LangSummaryRow, b: LangSummaryRow| -> std.Ordering { cmp_u64_desc(a.total.files.to_u64(), b.total.files.to_u64()) }),
+        .Code => rows.sort_by(|a: LangSummaryRow, b: LangSummaryRow| -> std.Ordering { cmp_u64_desc(a.total.count.code.to_u64(), b.total.count.code.to_u64()) }),
+        .Comment => rows.sort_by(|a: LangSummaryRow, b: LangSummaryRow| -> std.Ordering { cmp_u64_desc(a.total.count.comment.to_u64(), b.total.count.comment.to_u64()) }),
+        .Blank => rows.sort_by(|a: LangSummaryRow, b: LangSummaryRow| -> std.Ordering { cmp_u64_desc(a.total.count.blank.to_u64(), b.total.count.blank.to_u64()) }),
+        .Lines => rows.sort_by(|a: LangSummaryRow, b: LangSummaryRow| -> std.Ordering { cmp_u64_desc(a.total.count.lines.to_u64(), b.total.count.lines.to_u64()) }),
+        .Bytes => rows.sort_by(|a: LangSummaryRow, b: LangSummaryRow| -> std.Ordering { cmp_u64_desc(a.total.count.bytes, b.total.count.bytes) }),
+    }
+    (rows, grand_files, grand)
+}
+
+priv fn sort_file_counts(mut xs: Vec<FileCount>, sort: Sort) {
+    match sort {
+        .Code => xs.sort_by(|a: FileCount, b: FileCount| -> std.Ordering { cmp_u64_desc(a.count.code.to_u64(), b.count.code.to_u64()) }),
+        .Comment => xs.sort_by(|a: FileCount, b: FileCount| -> std.Ordering { cmp_u64_desc(a.count.comment.to_u64(), b.count.comment.to_u64()) }),
+        .Blank => xs.sort_by(|a: FileCount, b: FileCount| -> std.Ordering { cmp_u64_desc(a.count.blank.to_u64(), b.count.blank.to_u64()) }),
+        .Lines => xs.sort_by(|a: FileCount, b: FileCount| -> std.Ordering { cmp_u64_desc(a.count.lines.to_u64(), b.count.lines.to_u64()) }),
+        .Bytes => xs.sort_by(|a: FileCount, b: FileCount| -> std.Ordering { cmp_u64_desc(a.count.bytes, b.count.bytes) }),
+        .Language | .Files => (),
+    }
+}
+
+priv fn push_json_escaped(mut out: std.bytes.Bytes, s: str) {
+    out.push_byte(34u8)
+    let b: [u8] = s
+    for i in 0..b.len {
+        let ch: u8 = b[i]
+        if ch == 34u8 { out.push_str("\\\"") }
+        else if ch == 92u8 { out.push_str("\\\\") }
+        else if ch == 10u8 { out.push_str("\\n") }
+        else if ch == 13u8 { out.push_str("\\r") }
+        else if ch == 9u8 { out.push_str("\\t") }
+        else { out.push_byte(ch) }
+    }
+    out.push_byte(34u8)
+}
+
+priv fn push_csv_field(mut out: std.bytes.Bytes, s: str) {
+    let b: [u8] = s
+    let need_quote: bool = for i in 0..b.len {
+        let ch: u8 = b[i]
+        if ch == 44u8 || ch == 34u8 || ch == 10u8 || ch == 13u8 {
+            break true
+        }
+    } else { false }
+    if !need_quote {
+        out.push_str(s)
+        return
+    }
+    out.push_byte(34u8)
+    for i in 0..b.len {
+        let ch: u8 = b[i]
+        if ch == 34u8 { out.push_str("\"\"") } else { out.push_byte(ch) }
+    }
+    out.push_byte(34u8)
+}
+
+priv fn format_json(totals_arr: [LangTotal], move files: Vec<FileCount>, opts: FormatOpts, custom_langs: [CustomLang]) -> std.bytes.Bytes {
+    let (rows, grand_files, grand) = collect_sorted_rows(totals_arr, opts.sort, custom_langs)
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(4096u64)
+    out.push_str("{\"languages\":[")
+    for i in 0..rows.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        out.push_str("{\"language\":")
+        push_json_escaped(mut out, rows[i].name)
+        out.push_str(",\"files\":")
+        out.push_u64(rows[i].total.files.to_u64())
+        out.push_str(",\"lines\":")
+        out.push_u64(rows[i].total.count.lines.to_u64())
+        out.push_str(",\"blank\":")
+        out.push_u64(rows[i].total.count.blank.to_u64())
+        out.push_str(",\"comment\":")
+        out.push_u64(rows[i].total.count.comment.to_u64())
+        out.push_str(",\"code\":")
+        out.push_u64(rows[i].total.count.code.to_u64())
+        out.push_str(",\"bytes\":")
+        out.push_u64(rows[i].total.count.bytes)
+        out.push_byte(125u8)
+    }
+    out.push_str("]")
+    if opts.by_file {
+        sort_file_counts(mut files, opts.sort)
+        out.push_str(",\"files\":[")
+        for i in 0..files.len() {
+            if i > 0u64 { out.push_byte(44u8) }
+            out.push_str("{\"language\":")
+            push_json_escaped(mut out, lang_slot_name(files[i].lang_slot, custom_langs))
+            out.push_str(",\"path\":")
+            push_json_escaped(mut out, files[i].path)
+            out.push_str(",\"lines\":")
+            out.push_u64(files[i].count.lines.to_u64())
+            out.push_str(",\"blank\":")
+            out.push_u64(files[i].count.blank.to_u64())
+            out.push_str(",\"comment\":")
+            out.push_u64(files[i].count.comment.to_u64())
+            out.push_str(",\"code\":")
+            out.push_u64(files[i].count.code.to_u64())
+            out.push_str(",\"bytes\":")
+            out.push_u64(files[i].count.bytes)
+            out.push_byte(125u8)
+        }
+        out.push_str("]")
+    }
+    out.push_str(",\"total\":{\"files\":")
+    out.push_u64(grand_files.to_u64())
+    out.push_str(",\"lines\":")
+    out.push_u64(grand.lines.to_u64())
+    out.push_str(",\"blank\":")
+    out.push_u64(grand.blank.to_u64())
+    out.push_str(",\"comment\":")
+    out.push_u64(grand.comment.to_u64())
+    out.push_str(",\"code\":")
+    out.push_u64(grand.code.to_u64())
+    out.push_str(",\"bytes\":")
+    out.push_u64(grand.bytes)
+    out.push_str("}}\n")
+    out
+}
+
+priv fn format_csv(totals_arr: [LangTotal], move files: Vec<FileCount>, opts: FormatOpts, custom_langs: [CustomLang]) -> std.bytes.Bytes {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(4096u64)
+    if opts.by_file {
+        sort_file_counts(mut files, opts.sort)
+        out.push_str("language,path,lines,blank,comment,code,bytes\n")
+        for i in 0..files.len() {
+            push_csv_field(mut out, lang_slot_name(files[i].lang_slot, custom_langs))
+            out.push_byte(44u8)
+            push_csv_field(mut out, files[i].path)
+            out.push_byte(44u8)
+            out.push_u64(files[i].count.lines.to_u64())
+            out.push_byte(44u8)
+            out.push_u64(files[i].count.blank.to_u64())
+            out.push_byte(44u8)
+            out.push_u64(files[i].count.comment.to_u64())
+            out.push_byte(44u8)
+            out.push_u64(files[i].count.code.to_u64())
+            out.push_byte(44u8)
+            out.push_u64(files[i].count.bytes)
+            out.push_byte(10u8)
+        }
+        return out
+    }
+    let (rows, grand_files, grand) = collect_sorted_rows(totals_arr, opts.sort, custom_langs)
+    out.push_str("language,files,lines,blank,comment,code,bytes\n")
+    for i in 0..rows.len() {
+        push_csv_field(mut out, rows[i].name)
+        out.push_byte(44u8)
+        out.push_u64(rows[i].total.files.to_u64())
+        out.push_byte(44u8)
+        out.push_u64(rows[i].total.count.lines.to_u64())
+        out.push_byte(44u8)
+        out.push_u64(rows[i].total.count.blank.to_u64())
+        out.push_byte(44u8)
+        out.push_u64(rows[i].total.count.comment.to_u64())
+        out.push_byte(44u8)
+        out.push_u64(rows[i].total.count.code.to_u64())
+        out.push_byte(44u8)
+        out.push_u64(rows[i].total.count.bytes)
+        out.push_byte(10u8)
+    }
+    out.push_str("Total,")
+    out.push_u64(grand_files.to_u64())
+    out.push_byte(44u8)
+    out.push_u64(grand.lines.to_u64())
+    out.push_byte(44u8)
+    out.push_u64(grand.blank.to_u64())
+    out.push_byte(44u8)
+    out.push_u64(grand.comment.to_u64())
+    out.push_byte(44u8)
+    out.push_u64(grand.code.to_u64())
+    out.push_byte(44u8)
+    out.push_u64(grand.bytes)
+    out.push_byte(10u8)
+    out
+}
+
+priv fn format_table_summary(totals_arr: [LangTotal], opts: FormatOpts, custom_langs: [CustomLang]) -> std.bytes.Bytes {
+    let (rows, grand_files, grand) = collect_sorted_rows(totals_arr, opts.sort, custom_langs)
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity((rows.len() + 6u64) * 96u64)
+    push_header(mut out, opts)
+    for i in 0..rows.len() {
+        push_lang_row(mut out, rows[i].name, rows[i].total.files, rows[i].total.count, opts)
+    }
+    push_sep(mut out, opts)
+    push_lang_row(mut out, "Total", grand_files, grand, opts)
+    push_sep(mut out, opts)
+    out
+}
+
+priv fn format_table_by_file(move files: Vec<FileCount>, opts: FormatOpts, custom_langs: [CustomLang]) -> std.bytes.Bytes {
+    let groups: Vec<Vec<FileCount>> = Vec.with_capacity<Vec<FileCount>>(TOTAL_LANG_SLOTS)
+    for _i in 0..TOTAL_LANG_SLOTS {
+        groups.push([])
+    }
+    for fc in move files {
+        let idx: u64 = fc.lang_slot
+        if idx < TOTAL_LANG_SLOTS {
+            groups[idx].push(fc)
+        }
+    }
+
+    let w_num: u64 = if opts.compact { 10u64 } else { 12u64 }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(4096u64)
+    push_header(mut out, opts)
+
+    for idx in 0..TOTAL_LANG_SLOTS {
+        if groups[idx].len() == 0u64 { continue }
+        let total: Count = Count.zero()
+        for i in 0..groups[idx].len() {
+            total.merge(groups[idx][i].count)
+        }
+        push_sep(mut out, opts)
+        push_lang_row(mut out, lang_slot_name(idx, custom_langs), groups[idx].len().to_u32(), total, opts)
+        sort_file_counts(mut groups[idx], opts.sort)
+        push_sep(mut out, opts)
+        for i in 0..groups[idx].len() {
+            out.push_byte(124u8)
+            push_last_n_chars_left_padded(mut out, groups[idx][i].path, 25u64)
+            out.push_byte(32u8)
+            push_num_right(mut out, groups[idx][i].count.lines.to_u64(), w_num, opts.commas)
+            out.push_byte(32u8)
+            push_num_right(mut out, groups[idx][i].count.blank.to_u64(), w_num, opts.commas)
+            out.push_byte(32u8)
+            push_num_right(mut out, groups[idx][i].count.comment.to_u64(), w_num, opts.commas)
+            out.push_byte(32u8)
+            push_num_right(mut out, groups[idx][i].count.code.to_u64(), w_num, opts.commas)
+            if opts.show_bytes {
+                out.push_byte(32u8)
+                push_num_right(mut out, groups[idx][i].count.bytes, w_num, opts.commas)
+            }
+            out.push_byte(10u8)
+        }
+    }
+    out
+}
+
+pub fn format_output(totals_arr: [LangTotal], move files: Vec<FileCount>, opts: FormatOpts, custom_langs: [CustomLang]) -> std.bytes.Bytes {
+    match opts.output {
+        .Table => if opts.by_file { format_table_by_file(move files, opts, custom_langs) } else { format_table_summary(totals_arr, opts, custom_langs) },
+        .Json => format_json(totals_arr, move files, opts, custom_langs),
+        .Csv => format_csv(totals_arr, move files, opts, custom_langs),
+    }
+}
+
+pub fn format_languages_list() -> str {
+    let names: Vec<str> = Vec.with_capacity<str>(RECOGNIZED_LANG_COUNT)
+    for i in 0..RECOGNIZED_LANG_COUNT {
+        names.push(lang_from_index(i).to_s())
+    }
+    names.sort_by(|a: str, b: str| -> std.Ordering { cmp_str_asc(a, b) })
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(2048u64)
+    for i in 0..names.len() {
+        out.push_str(names[i])
+        out.push_byte(10u8)
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}

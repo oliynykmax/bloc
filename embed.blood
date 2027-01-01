@@ -1,0 +1,210 @@
+namespace bloc
+
+/// Whether a host language can contain embedded code blocks (Markdown fences, HTML/Vue/Svelte/Astro `<script>`/`<style>`).
+@inline
+pub fn has_embedded_langs(lang: Lang) -> bool {
+    match lang {
+        .Markdown | .Mdx | .Html | .Vue | .Svelte | .Astro => true,
+        _ => false,
+    }
+}
+
+/// Resolve a Markdown fence info tag (e.g. `rust`, `ts`, `python`, `blood`, `sh`) to `Lang`.
+priv fn lang_from_fence_tag(raw_tag: [u8]) -> Lang {
+    // Strip leading spaces and stop at first whitespace/comma/brace
+    let n: u64 = raw_tag.len
+    let s: u64 = 0u64
+    while s < n && (raw_tag[s] == 32u8 || raw_tag[s] == 9u8) { s += 1u64 }
+    let e: u64 = s
+    while e < n {
+        let b: u8 = raw_tag[e]
+        if b == 32u8 || b == 9u8 || b == 13u8 || b == 44u8 || b == 123u8 { break }
+        e += 1u64
+    }
+    if e <= s { return Lang.Unrecognized }
+    let tag: [u8] = raw_tag[s..e]
+    // Try extension table first (handles rs, py, js, ts, go, c, cpp, blood, gleam, sh, yaml, json, etc.)
+    let by_ext: Lang = lang_from_ext_slice(tag)
+    if by_ext != Lang.Unrecognized { return by_ext }
+    // Common full-name fence tags
+    let low: str = std.text.ascii_lower_str(std.text.from_utf8_lossy(tag))
+    if low == "rust" { return Lang.Rust }
+    if low == "python" || low == "python3" { return Lang.Python }
+    if low == "javascript" { return Lang.JavaScript }
+    if low == "typescript" { return Lang.TypeScript }
+    if low == "shell" || low == "console" { return Lang.BourneShell }
+    if low == "golang" { return Lang.Go }
+    if low == "csharp" || low == "c#" { return Lang.CSharp }
+    if low == "ruby" { return Lang.Ruby }
+    if low == "haskell" { return Lang.Haskell }
+    if low == "elixir" { return Lang.Elixir }
+    if low == "kotlin" { return Lang.Kotlin }
+    if low == "ocaml" { return Lang.OCaml }
+    if low == "perl" { return Lang.Perl }
+    if low == "dockerfile" { return Lang.Docker }
+    if low == "powershell" || low == "pwsh" { return Lang.PowerShell }
+    if low == "plaintext" || low == "text" { return Lang.Text }
+    Lang.Unrecognized
+}
+
+@overflow(wrap)
+priv fn count_embedded_markdown(data: [u8], host_lang: Lang) -> (Count, Vec<(Lang, Count)>) {
+    let n: u64 = data.len
+    // Fast-path guard: no fence markers anywhere in file
+    if std.bytes.find(data, 0u64, n, b"```") == n && std.bytes.find(data, 0u64, n, b"~~~") == n {
+        return (count_bytes(data, host_lang), [])
+    }
+
+    let host: Count = Count.zero()
+    let embedded: Vec<(Lang, Count)> = []
+    let pos: u64 = 0u64
+    let in_fence: bool = false
+    let fence_ch: u8 = 0u8
+    let fence_lang: Lang = Lang.Unrecognized
+    let body_start: u64 = 0u64
+
+    while pos < n {
+        let nl: u64 = std.bytes.find_byte(data, pos, n, 10u8)
+        let line_end: u64 = if nl > pos && data[nl - 1u64] == 13u8 { nl - 1u64 } else { nl }
+        let next_pos: u64 = if nl < n { nl + 1u64 } else { n }
+        let line_bytes: u64 = next_pos - pos
+
+        let ls: u64 = pos
+        while ls < line_end && (data[ls] == 32u8 || data[ls] == 9u8) { ls += 1u64 }
+
+        if !in_fence {
+            if ls + 3u64 <= line_end
+                && ((data[ls] == 96u8 && data[ls + 1u64] == 96u8 && data[ls + 2u64] == 96u8)
+                    || (data[ls] == 126u8 && data[ls + 1u64] == 126u8 && data[ls + 2u64] == 126u8))
+            {
+                let ch: u8 = data[ls]
+                let k: u64 = ls + 3u64
+                while k < line_end && data[k] == ch { k += 1u64 }
+                let detected: Lang = lang_from_fence_tag(data[k..line_end])
+                host.lines += 1u32
+                host.code += 1u32
+                host.bytes += line_bytes
+                if detected != Lang.Unrecognized && detected != host_lang {
+                    in_fence = true
+                    fence_ch = ch
+                    fence_lang = detected
+                    body_start = next_pos
+                }
+            } else {
+                host.lines += 1u32
+                host.bytes += line_bytes
+                if ls == line_end { host.blank += 1u32 } else { host.code += 1u32 }
+            }
+        } else {
+            if ls + 3u64 <= line_end && data[ls] == fence_ch && data[ls + 1u64] == fence_ch && data[ls + 2u64] == fence_ch {
+                if pos > body_start {
+                    let sub: Count = count_bytes(data[body_start..pos], fence_lang)
+                    if sub.lines > 0u32 {
+                        embedded.push((fence_lang, sub))
+                    }
+                }
+                host.lines += 1u32
+                host.code += 1u32
+                host.bytes += line_bytes
+                in_fence = false
+            }
+        }
+        pos = next_pos
+    }
+
+    if in_fence && n > body_start {
+        let sub: Count = count_bytes(data[body_start..n], fence_lang)
+        if sub.lines > 0u32 {
+            embedded.push((fence_lang, sub))
+        }
+    }
+    (host, embedded)
+}
+
+priv fn script_lang_from_attrs(attrs: [u8]) -> Lang {
+    let low: str = std.text.ascii_lower_str(std.text.from_utf8_lossy(attrs))
+    if low.contains("lang=\"ts\"") || low.contains("lang='ts'") || low.contains("typescript") {
+        return Lang.TypeScript
+    }
+    if low.contains("lang=\"tsx\"") || low.contains("lang='tsx'") { return Lang.Tsx }
+    if low.contains("lang=\"jsx\"") || low.contains("lang='jsx'") { return Lang.Jsx }
+    Lang.JavaScript
+}
+
+priv fn style_lang_from_attrs(attrs: [u8]) -> Lang {
+    let low: str = std.text.ascii_lower_str(std.text.from_utf8_lossy(attrs))
+    if low.contains("scss") || low.contains("sass") { return Lang.Sass }
+    if low.contains("less") { return Lang.Less }
+    if low.contains("stylus") || low.contains("styl") { return Lang.Stylus }
+    Lang.Css
+}
+
+@overflow(wrap)
+priv fn count_embedded_html_like(data: [u8], host_lang: Lang) -> (Count, Vec<(Lang, Count)>) {
+    let n: u64 = data.len
+    if std.bytes.find(data, 0u64, n, b"<script") == n && std.bytes.find(data, 0u64, n, b"<style") == n {
+        return (count_bytes(data, host_lang), [])
+    }
+
+    let host: Count = Count.zero()
+    let embedded: Vec<(Lang, Count)> = []
+    let pos: u64 = 0u64
+    let host_chunk_start: u64 = 0u64
+
+    while pos < n {
+        let next_sc: u64 = std.bytes.find(data, pos, n, b"<script")
+        let next_st: u64 = std.bytes.find(data, pos, n, b"<style")
+        let tag_pos: u64 = if next_sc < next_st { next_sc } else { next_st }
+        if tag_pos == n { break }
+
+        let is_script: bool = tag_pos == next_sc
+        let open_end: u64 = std.bytes.find_byte(data, tag_pos, n, 62u8) // '>'
+        if open_end == n { break }
+        // Skip self-closing tags like `<script src="..." />`
+        if open_end > tag_pos && data[open_end - 1u64] == 47u8 {
+            pos = open_end + 1u64
+            continue
+        }
+
+        let close_pat: [u8] = if is_script { b"</script>" } else { b"</style>" }
+        let close_pos: u64 = std.bytes.find(data, open_end + 1u64, n, close_pat)
+        if close_pos == n { break }
+
+        // Body starts after the newline following `<script...>` (if multiline), else right after `>`
+        let after_open: u64 = open_end + 1u64
+        let open_nl: u64 = std.bytes.find_byte(data, after_open, close_pos, 10u8)
+        let body_start: u64 = if open_nl < close_pos { open_nl + 1u64 } else { after_open }
+
+        if body_start > host_chunk_start {
+            host.merge(count_bytes(data[host_chunk_start..body_start], host_lang))
+        }
+        if close_pos > body_start {
+            let inner_lang: Lang = if is_script {
+                script_lang_from_attrs(data[tag_pos..open_end])
+            } else {
+                style_lang_from_attrs(data[tag_pos..open_end])
+            }
+            let sub: Count = count_bytes(data[body_start..close_pos], inner_lang)
+            if sub.lines > 0u32 {
+                embedded.push((inner_lang, sub))
+            }
+        }
+        host_chunk_start = close_pos
+        pos = close_pos + close_pat.len
+    }
+
+    if host_chunk_start < n {
+        host.merge(count_bytes(data[host_chunk_start..n], host_lang))
+    }
+    (host, embedded)
+}
+
+/// Count a file that may contain embedded languages, returning `(host_count, embedded_counts)`.
+pub fn count_bytes_with_embedded(data: [u8], lang: Lang) -> (Count, Vec<(Lang, Count)>) {
+    if data.len == 0u64 { return (Count.zero(), []) }
+    match lang {
+        .Markdown | .Mdx => count_embedded_markdown(data, lang),
+        .Html | .Vue | .Svelte | .Astro => count_embedded_html_like(data, lang),
+        _ => (count_bytes(data, lang), []),
+    }
+}
