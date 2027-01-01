@@ -2,11 +2,15 @@
 
 Fast lines-of-code counter written in [Blood](https://blood-lang.org). Counts 44.6M lines of the Linux kernel in **180 ms** — **2.7×–6.3× faster than `tokei`** and **2.7×–5.3× faster than `scc`**.
 
-![bloc vs tokei benchmark](docs/benchmark-versus.png)
+[![bloc launch video](docs/bloc-launch.gif)](https://github.com/oliynykmax/bloc/raw/main/docs/bloc-launch.mp4)
+
+*Launch film rendered in 1080p60 with synthesized audio using [Bloodshot](https://github.com/anomalyco/bloodshot) ([watch full MP4](https://github.com/oliynykmax/bloc/raw/main/docs/bloc-launch.mp4)).*
 
 ## Benchmarks
 
 Interleaved medians (7–9 runs after warmup, 14-core Linux, `.gitignore` enabled). `bloc` built with `BLOOD_CPU=native --opt 3 --lto thin` + PGO. Charts rendered with [vis.oliinyk.dev](https://vis.oliinyk.dev).
+
+![bloc vs tokei benchmark](docs/benchmark-versus.png)
 
 ![bloc vs loc, tokei, scc table](docs/benchmark-table.png)
 
