@@ -201,7 +201,18 @@ priv fn count_embedded_html_like(data: [u8], host_lang: Lang) -> (Count, Vec<(La
 
 /// Count a file that may contain embedded languages, returning `(host_count, embedded_counts)`.
 pub fn count_bytes_with_embedded(data: [u8], lang: Lang) -> (Count, Vec<(Lang, Count)>) {
-    if data.len == 0u64 { return (Count.zero(), []) }
+    let n: u64 = data.len
+    if n == 0u64 { return (Count.zero(), []) }
+    if std.bytes.find_byte(data, 0u64, n, 0u8) < n { return (Count.zero(), []) }
+    if std.bytes.find_non_ascii(data, 0u64, n) < n {
+        let valid: bool = try {
+            std.bytes.validate_utf8(data)?
+            true
+        } catch {
+            std.Malformed { .. } => false,
+        }
+        if !valid { return (Count.zero(), []) }
+    }
     match lang {
         .Markdown | .Mdx => count_embedded_markdown(data, lang),
         .Html | .Vue | .Svelte | .Astro => count_embedded_html_like(data, lang),

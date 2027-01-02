@@ -133,6 +133,45 @@ priv fn build_full_path_into(mut out: std.bytes.Bytes, dir_path: [u8], leaf: [u8
     out.push_bytes(leaf)
 }
 
+@derive(Copy, Eq)
+priv enum ResolvedFile {
+    Slot(u64),
+    NeedShebang,
+    Skip,
+}
+
+/// Single canonical basename -> language slot resolver (handles built-in, custom `bloc.toml`, and `--types` filter).
+priv fn resolve_file_slot(
+    leaf: [u8],
+    custom_langs: [CustomLang],
+    lang_filter: Option<Vec<bool>>,
+) -> ResolvedFile {
+    match classify_basename(leaf) {
+        .Known(l) => {
+            let slot: u64 = l.index()
+            if slot_allowed(lang_filter, slot) { ResolvedFile.Slot(slot) } else { ResolvedFile.Skip }
+        }
+        .NeedShebang => {
+            if custom_langs.len > 0u64 {
+                if match_custom_lang(custom_langs, leaf) is .Some(ci) {
+                    let slot: u64 = RECOGNIZED_LANG_COUNT + ci
+                    return if slot_allowed(lang_filter, slot) { ResolvedFile.Slot(slot) } else { ResolvedFile.Skip }
+                }
+            }
+            ResolvedFile.NeedShebang
+        }
+        .Unknown => {
+            if custom_langs.len > 0u64 {
+                if match_custom_lang(custom_langs, leaf) is .Some(ci) {
+                    let slot: u64 = RECOGNIZED_LANG_COUNT + ci
+                    return if slot_allowed(lang_filter, slot) { ResolvedFile.Slot(slot) } else { ResolvedFile.Skip }
+                }
+            }
+            ResolvedFile.Skip
+        }
+    }
+}
+
 priv enum OpenFileOutcome {
     Counted(u64, Count, Vec<(Lang, Count)>),
     DeferBig(u64),
@@ -156,8 +195,7 @@ priv fn count_for_slot(data: [u8], slot: u64, custom_langs: [CustomLang]) -> (Co
 
 priv fn process_open_file(
     move fd_in: std.os.Fd,
-    name_class: NameClass,
-    custom_slot: Option<u64>,
+    resolved: ResolvedFile,
     leaf: [u8],
     mut file_buf: std.bytes.Bytes,
     allow_defer: bool,
@@ -167,20 +205,21 @@ priv fn process_open_file(
     let fd: std.os.Fd = move fd_in
     file_buf.clear()
 
-    let slot: u64 = match custom_slot {
-        .Some(cs) => cs,
-        .None => match name_class {
-            .Known(l) => l.index(),
-            .NeedShebang => {
-                let _ = try { file_buf.read_from_fd_upto(fd, 64u64)? } catch { std.os.Errno { .. } => 0u64 }
-                let detected: Lang = lang_from_shebang_bytes(file_buf.view_of())
-                let resolved: Lang = if detected != Lang.Unrecognized { detected } else { lang_from_ext_slice(leaf) }
-                if resolved != Lang.Unrecognized { resolved.index() } else { TOTAL_LANG_SLOTS }
+    let slot_opt: Option<u64> = match resolved {
+        .Slot(s) => .Some(s),
+        .NeedShebang => {
+            let _ = try { file_buf.read_from_fd_upto(fd, 64u64)? } catch { std.os.Errno { .. } => 0u64 }
+            let detected: Lang = lang_from_shebang_bytes(file_buf.view_of())
+            let lang: Lang = if detected != Lang.Unrecognized { detected } else { lang_from_ext_slice(leaf) }
+            if lang != Lang.Unrecognized && slot_allowed(lang_filter, lang.index()) {
+                .Some(lang.index())
+            } else {
+                .None
             }
-            .Unknown => TOTAL_LANG_SLOTS,
-        },
+        }
+        .Skip => .None,
     }
-    if slot >= TOTAL_LANG_SLOTS || !slot_allowed(lang_filter, slot) {
+    let .Some(slot) = slot_opt else {
         close_fd_quiet(move fd)
         return OpenFileOutcome.Skipped
     }
@@ -288,21 +327,8 @@ priv fn process_dir_file(
             return
         }
     }
-    let nc: NameClass = classify_basename(leaf)
-    let custom_slot: Option<u64> = if env.custom_langs.len() > 0u64 && !(nc is .Known(_)) {
-        match match_custom_lang(env.custom_langs, leaf) {
-            .Some(ci) => .Some(RECOGNIZED_LANG_COUNT + ci),
-            .None => .None,
-        }
-    } else {
-        .None
-    }
-    if nc is .Unknown && (custom_slot is .None) { return }
-    if custom_slot is .Some(cs) {
-        if !slot_allowed(env.lang_filter, cs) { return }
-    } else if nc is .Known(l) {
-        if !slot_allowed(env.lang_filter, l.index()) { return }
-    }
+    let resolved: ResolvedFile = resolve_file_slot(leaf, env.custom_langs, env.lang_filter)
+    if resolved is .Skip { return }
     let fd_opt: Option<std.os.Fd> = try {
         .Some(std.os.DirFd.open_file_at_in(dir, names, off, len)?)
     } catch {
@@ -310,14 +336,12 @@ priv fn process_dir_file(
     }
     match move fd_opt {
         .None => {
-            if custom_slot is .Some(cs) {
-                record_counted_file(mut totals, mut files, cs, Count.zero(), [], env.lang_filter, env.by_file, fs.path_buf.view_of())
-            } else if nc is .Known(lang) {
-                record_counted_file(mut totals, mut files, lang.index(), Count.zero(), [], env.lang_filter, env.by_file, fs.path_buf.view_of())
+            if resolved is .Slot(slot) {
+                record_counted_file(mut totals, mut files, slot, Count.zero(), [], env.lang_filter, env.by_file, fs.path_buf.view_of())
             }
         }
         .Some(fd) => {
-            match process_open_file(move fd, nc, custom_slot, leaf, mut fs.file_buf, env.allow_defer, env.lang_filter, env.custom_langs) {
+            match process_open_file(move fd, resolved, leaf, mut fs.file_buf, env.allow_defer, env.lang_filter, env.custom_langs) {
                 .Counted(slot, c, emb) => {
                     record_counted_file(mut totals, mut files, slot, c, emb, env.lang_filter, env.by_file, fs.path_buf.view_of())
                 }
@@ -346,21 +370,8 @@ priv fn count_single_file_path(
         return
     }
     let leaf: [u8] = basename_bytes(path_bytes)
-    let nc: NameClass = classify_basename(leaf)
-    let custom_slot: Option<u64> = if cfg.custom_langs.len() > 0u64 && !(nc is .Known(_)) {
-        match match_custom_lang(cfg.custom_langs, leaf) {
-            .Some(ci) => .Some(RECOGNIZED_LANG_COUNT + ci),
-            .None => .None,
-        }
-    } else {
-        .None
-    }
-    if nc is .Unknown && (custom_slot is .None) { return }
-    if custom_slot is .Some(cs) {
-        if !slot_allowed(cfg.lang_filter, cs) { return }
-    } else if nc is .Known(l) {
-        if !slot_allowed(cfg.lang_filter, l.index()) { return }
-    }
+    let resolved: ResolvedFile = resolve_file_slot(leaf, cfg.custom_langs, cfg.lang_filter)
+    if resolved is .Skip { return }
     let fd_opt: Option<std.os.Fd> = try {
         .Some(std.os.open_bytes(path_bytes, 0i32, 0u32)?)
     } catch {
@@ -368,14 +379,12 @@ priv fn count_single_file_path(
     }
     match move fd_opt {
         .None => {
-            if custom_slot is .Some(cs) {
-                record_counted_file(mut totals, mut files, cs, Count.zero(), [], cfg.lang_filter, cfg.by_file, path_bytes)
-            } else if nc is .Known(lang) {
-                record_counted_file(mut totals, mut files, lang.index(), Count.zero(), [], cfg.lang_filter, cfg.by_file, path_bytes)
+            if resolved is .Slot(slot) {
+                record_counted_file(mut totals, mut files, slot, Count.zero(), [], cfg.lang_filter, cfg.by_file, path_bytes)
             }
         }
         .Some(fd) => {
-            if process_open_file(move fd, nc, custom_slot, leaf, mut fs.file_buf, false, cfg.lang_filter, cfg.custom_langs) is .Counted(slot, c, emb) {
+            if process_open_file(move fd, resolved, leaf, mut fs.file_buf, false, cfg.lang_filter, cfg.custom_langs) is .Counted(slot, c, emb) {
                 record_counted_file(mut totals, mut files, slot, c, emb, cfg.lang_filter, cfg.by_file, path_bytes)
             }
         }

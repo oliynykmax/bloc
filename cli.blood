@@ -180,6 +180,28 @@ priv fn compile_combined_regex(pats: Vec<str>, kind: str) -> Result<Option<regex
     }
 }
 
+priv enum OptMatch {
+    Value(str, u64),
+    Missing(str),
+    NoMatch,
+}
+
+/// Match `--long <val>`, `--long=<val>`, or `-s <val>` uniformly.
+priv fn match_opt(args: [str], i: u64, short: str, long: str, placeholder: str) -> OptMatch {
+    let a: str = args[i]
+    if a == long || (short.len() > 0u64 && a == short) {
+        if i + 1u64 >= args.len {
+            return OptMatch.Missing("error: The argument '${long} ${placeholder}' requires a value but none was supplied\n")
+        }
+        return OptMatch.Value(args[i + 1u64].clone(), 2u64)
+    }
+    let eq_prefix: str = "${long}="
+    if a.starts_with(eq_prefix) {
+        return OptMatch.Value(a[eq_prefix.len()..a.len()].clone(), 1u64)
+    }
+    OptMatch.NoMatch
+}
+
 pub fn parse_args_with_config(args: [str], user_cfg: UserConfig) -> CliAction {
     let targets: Vec<str> = []
     let include_pats: Vec<str> = []
@@ -210,7 +232,7 @@ pub fn parse_args_with_config(args: [str], user_cfg: UserConfig) -> CliAction {
         if a == "--" { positional_only = true; i += 1u64; continue }
         if a == "-h" || a == "--help" { return CliAction.ExitOk(help_text()) }
         if a == "-V" || a == "--version" { return CliAction.ExitOk(version_text()) }
-        if a == "--languages" { return CliAction.ExitOk(format_languages_list()) }
+        if a == "--languages" { return CliAction.ExitOk(format_languages_list(user_cfg.custom_langs)) }
         if a == "--files" { by_file = true; i += 1u64; continue }
         if a == "--bytes" { show_bytes = true; i += 1u64; continue }
         if a == "--commas" { commas = true; i += 1u64; continue }
@@ -219,77 +241,52 @@ pub fn parse_args_with_config(args: [str], user_cfg: UserConfig) -> CliAction {
         if a == "--hidden" { hidden_flag = true; i += 1u64; continue }
         if a == "--unrestricted" { unrestricted += 1u64; i += 1u64; continue }
 
-        if a == "--config" {
-            if i + 1u64 >= n { return CliAction.ExitErr("error: The argument '--config <PATH>' requires a value but none was supplied\n", 1u8) }
-            i += 2u64
-            continue
+        match match_opt(args, i, "", "--config", "<PATH>") {
+            .Value(_, step) => { i += step; continue }
+            .Missing(msg) => return CliAction.ExitErr(msg, 1u8),
+            .NoMatch => (),
         }
-        if a.starts_with("--config=") { i += 1u64; continue }
-
-        if a == "--sort" {
-            if i + 1u64 >= n { return CliAction.ExitErr("error: The argument '--sort <COLUMN>' requires a value but none was supplied\n", 1u8) }
-            sort_str = .Some(args[i + 1u64].clone())
-            i += 2u64
-            continue
+        match match_opt(args, i, "", "--sort", "<COLUMN>") {
+            .Value(v, step) => { sort_str = .Some(v); i += step; continue }
+            .Missing(msg) => return CliAction.ExitErr(msg, 1u8),
+            .NoMatch => (),
         }
-        if a.starts_with("--sort=") { sort_str = .Some(a[7u64..a.len()].clone()); i += 1u64; continue }
-
-        if a == "-o" || a == "--output" {
-            if i + 1u64 >= n { return CliAction.ExitErr("error: The argument '--output <FORMAT>' requires a value but none was supplied\n", 1u8) }
-            output_str = .Some(args[i + 1u64].clone())
-            i += 2u64
-            continue
+        match match_opt(args, i, "-o", "--output", "<FORMAT>") {
+            .Value(v, step) => { output_str = .Some(v); i += step; continue }
+            .Missing(msg) => return CliAction.ExitErr(msg, 1u8),
+            .NoMatch => (),
         }
-        if a.starts_with("--output=") { output_str = .Some(a[9u64..a.len()].clone()); i += 1u64; continue }
-
-        if a == "-t" || a == "--types" {
-            if i + 1u64 >= n { return CliAction.ExitErr("error: The argument '--types <LANG,...>' requires a value but none was supplied\n", 1u8) }
-            raw_types.push(args[i + 1u64].clone())
-            i += 2u64
-            continue
+        match match_opt(args, i, "-t", "--types", "<LANG,...>") {
+            .Value(v, step) => { raw_types.push(v); i += step; continue }
+            .Missing(msg) => return CliAction.ExitErr(msg, 1u8),
+            .NoMatch => (),
         }
-        if a.starts_with("--types=") { raw_types.push(a[8u64..a.len()].clone()); i += 1u64; continue }
-
-        if a == "-d" || a == "--max-depth" {
-            if i + 1u64 >= n { return CliAction.ExitErr("error: The argument '--max-depth <N>' requires a value but none was supplied\n", 1u8) }
-            let dv: Option<u64> = try { .Some(std.num.parse_u64(args[i + 1u64])?) } catch { std.Malformed { .. } | std.Overflow { .. } => .None }
-            let .Some(d) = dv else { return CliAction.ExitErr("Error: invalid value for --max-depth: '${args[i + 1u64]}'\n", 1u8) }
-            max_depth = .Some(d)
-            i += 2u64
-            continue
+        match match_opt(args, i, "-d", "--max-depth", "<N>") {
+            .Value(v, step) => {
+                let dv: Option<u64> = try { .Some(std.num.parse_u64(v)?) } catch { std.Malformed { .. } | std.Overflow { .. } => .None }
+                let .Some(d) = dv else { return CliAction.ExitErr("Error: invalid value for --max-depth: '${v}'\n", 1u8) }
+                max_depth = .Some(d)
+                i += step
+                continue
+            }
+            .Missing(msg) => return CliAction.ExitErr(msg, 1u8),
+            .NoMatch => (),
         }
-        if a.starts_with("--max-depth=") {
-            let v: str = a[12u64..a.len()].clone()
-            let dv: Option<u64> = try { .Some(std.num.parse_u64(v)?) } catch { std.Malformed { .. } | std.Overflow { .. } => .None }
-            let .Some(d) = dv else { return CliAction.ExitErr("Error: invalid value for --max-depth: '${v}'\n", 1u8) }
-            max_depth = .Some(d)
-            i += 1u64
-            continue
+        match match_opt(args, i, "", "--exclude-dir", "<NAME>") {
+            .Value(v, step) => { exclude_dirs.push(v); i += step; continue }
+            .Missing(msg) => return CliAction.ExitErr(msg, 1u8),
+            .NoMatch => (),
         }
-
-        if a == "--exclude-dir" {
-            if i + 1u64 >= n { return CliAction.ExitErr("error: The argument '--exclude-dir <NAME>' requires a value but none was supplied\n", 1u8) }
-            exclude_dirs.push(args[i + 1u64].clone())
-            i += 2u64
-            continue
+        match match_opt(args, i, "", "--include", "<REGEX>...") {
+            .Value(v, step) => { include_pats.push(v); i += step; continue }
+            .Missing(msg) => return CliAction.ExitErr(msg, 1u8),
+            .NoMatch => (),
         }
-        if a.starts_with("--exclude-dir=") { exclude_dirs.push(a[14u64..a.len()].clone()); i += 1u64; continue }
-
-        if a == "--include" {
-            if i + 1u64 >= n { return CliAction.ExitErr("error: The argument '--include <REGEX>...' requires a value but none was supplied\n", 1u8) }
-            include_pats.push(args[i + 1u64].clone())
-            i += 2u64
-            continue
+        match match_opt(args, i, "", "--exclude", "<REGEX>...") {
+            .Value(v, step) => { exclude_pats.push(v); i += step; continue }
+            .Missing(msg) => return CliAction.ExitErr(msg, 1u8),
+            .NoMatch => (),
         }
-        if a.starts_with("--include=") { include_pats.push(a[10u64..a.len()].clone()); i += 1u64; continue }
-
-        if a == "--exclude" {
-            if i + 1u64 >= n { return CliAction.ExitErr("error: The argument '--exclude <REGEX>...' requires a value but none was supplied\n", 1u8) }
-            exclude_pats.push(args[i + 1u64].clone())
-            i += 2u64
-            continue
-        }
-        if a.starts_with("--exclude=") { exclude_pats.push(a[10u64..a.len()].clone()); i += 1u64; continue }
 
         // Short flags bundle like -u, -uu, -uh
         if a.len() >= 2u64 && a.byte(0u64) == 45u8 && a.byte(1u64) != 45u8 {

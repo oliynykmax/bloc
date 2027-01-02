@@ -223,9 +223,44 @@ priv fn push_json_escaped(mut out: std.bytes.Bytes, s: str) {
         else if ch == 10u8 { out.push_str("\\n") }
         else if ch == 13u8 { out.push_str("\\r") }
         else if ch == 9u8 { out.push_str("\\t") }
-        else { out.push_byte(ch) }
+        else if ch < 32u8 {
+            out.push_str("\\u00")
+            let hi: u8 = ch >> 4u8
+            let lo: u8 = ch & 15u8
+            out.push_byte(if hi < 10u8 { 48u8 + hi } else { 87u8 + hi })
+            out.push_byte(if lo < 10u8 { 48u8 + lo } else { 87u8 + lo })
+        } else {
+            out.push_byte(ch)
+        }
     }
     out.push_byte(34u8)
+}
+
+priv fn push_json_count_fields(mut out: std.bytes.Bytes, c: Count) {
+    out.push_str(",\"lines\":")
+    out.push_u64(c.lines.to_u64())
+    out.push_str(",\"blank\":")
+    out.push_u64(c.blank.to_u64())
+    out.push_str(",\"comment\":")
+    out.push_u64(c.comment.to_u64())
+    out.push_str(",\"code\":")
+    out.push_u64(c.code.to_u64())
+    out.push_str(",\"bytes\":")
+    out.push_u64(c.bytes)
+}
+
+priv fn push_csv_count_fields(mut out: std.bytes.Bytes, c: Count) {
+    out.push_byte(44u8)
+    out.push_u64(c.lines.to_u64())
+    out.push_byte(44u8)
+    out.push_u64(c.blank.to_u64())
+    out.push_byte(44u8)
+    out.push_u64(c.comment.to_u64())
+    out.push_byte(44u8)
+    out.push_u64(c.code.to_u64())
+    out.push_byte(44u8)
+    out.push_u64(c.bytes)
+    out.push_byte(10u8)
 }
 
 priv fn push_csv_field(mut out: std.bytes.Bytes, s: str) {
@@ -258,16 +293,7 @@ priv fn format_json(totals_arr: [LangTotal], move files: Vec<FileCount>, opts: F
         push_json_escaped(mut out, rows[i].name)
         out.push_str(",\"files\":")
         out.push_u64(rows[i].total.files.to_u64())
-        out.push_str(",\"lines\":")
-        out.push_u64(rows[i].total.count.lines.to_u64())
-        out.push_str(",\"blank\":")
-        out.push_u64(rows[i].total.count.blank.to_u64())
-        out.push_str(",\"comment\":")
-        out.push_u64(rows[i].total.count.comment.to_u64())
-        out.push_str(",\"code\":")
-        out.push_u64(rows[i].total.count.code.to_u64())
-        out.push_str(",\"bytes\":")
-        out.push_u64(rows[i].total.count.bytes)
+        push_json_count_fields(mut out, rows[i].total.count)
         out.push_byte(125u8)
     }
     out.push_str("]")
@@ -280,32 +306,14 @@ priv fn format_json(totals_arr: [LangTotal], move files: Vec<FileCount>, opts: F
             push_json_escaped(mut out, lang_slot_name(files[i].lang_slot, custom_langs))
             out.push_str(",\"path\":")
             push_json_escaped(mut out, files[i].path)
-            out.push_str(",\"lines\":")
-            out.push_u64(files[i].count.lines.to_u64())
-            out.push_str(",\"blank\":")
-            out.push_u64(files[i].count.blank.to_u64())
-            out.push_str(",\"comment\":")
-            out.push_u64(files[i].count.comment.to_u64())
-            out.push_str(",\"code\":")
-            out.push_u64(files[i].count.code.to_u64())
-            out.push_str(",\"bytes\":")
-            out.push_u64(files[i].count.bytes)
+            push_json_count_fields(mut out, files[i].count)
             out.push_byte(125u8)
         }
         out.push_str("]")
     }
     out.push_str(",\"total\":{\"files\":")
     out.push_u64(grand_files.to_u64())
-    out.push_str(",\"lines\":")
-    out.push_u64(grand.lines.to_u64())
-    out.push_str(",\"blank\":")
-    out.push_u64(grand.blank.to_u64())
-    out.push_str(",\"comment\":")
-    out.push_u64(grand.comment.to_u64())
-    out.push_str(",\"code\":")
-    out.push_u64(grand.code.to_u64())
-    out.push_str(",\"bytes\":")
-    out.push_u64(grand.bytes)
+    push_json_count_fields(mut out, grand)
     out.push_str("}}\n")
     out
 }
@@ -319,17 +327,7 @@ priv fn format_csv(totals_arr: [LangTotal], move files: Vec<FileCount>, opts: Fo
             push_csv_field(mut out, lang_slot_name(files[i].lang_slot, custom_langs))
             out.push_byte(44u8)
             push_csv_field(mut out, files[i].path)
-            out.push_byte(44u8)
-            out.push_u64(files[i].count.lines.to_u64())
-            out.push_byte(44u8)
-            out.push_u64(files[i].count.blank.to_u64())
-            out.push_byte(44u8)
-            out.push_u64(files[i].count.comment.to_u64())
-            out.push_byte(44u8)
-            out.push_u64(files[i].count.code.to_u64())
-            out.push_byte(44u8)
-            out.push_u64(files[i].count.bytes)
-            out.push_byte(10u8)
+            push_csv_count_fields(mut out, files[i].count)
         }
         return out
     }
@@ -339,31 +337,11 @@ priv fn format_csv(totals_arr: [LangTotal], move files: Vec<FileCount>, opts: Fo
         push_csv_field(mut out, rows[i].name)
         out.push_byte(44u8)
         out.push_u64(rows[i].total.files.to_u64())
-        out.push_byte(44u8)
-        out.push_u64(rows[i].total.count.lines.to_u64())
-        out.push_byte(44u8)
-        out.push_u64(rows[i].total.count.blank.to_u64())
-        out.push_byte(44u8)
-        out.push_u64(rows[i].total.count.comment.to_u64())
-        out.push_byte(44u8)
-        out.push_u64(rows[i].total.count.code.to_u64())
-        out.push_byte(44u8)
-        out.push_u64(rows[i].total.count.bytes)
-        out.push_byte(10u8)
+        push_csv_count_fields(mut out, rows[i].total.count)
     }
     out.push_str("Total,")
     out.push_u64(grand_files.to_u64())
-    out.push_byte(44u8)
-    out.push_u64(grand.lines.to_u64())
-    out.push_byte(44u8)
-    out.push_u64(grand.blank.to_u64())
-    out.push_byte(44u8)
-    out.push_u64(grand.comment.to_u64())
-    out.push_byte(44u8)
-    out.push_u64(grand.code.to_u64())
-    out.push_byte(44u8)
-    out.push_u64(grand.bytes)
-    out.push_byte(10u8)
+    push_csv_count_fields(mut out, grand)
     out
 }
 
@@ -435,10 +413,13 @@ pub fn format_output(totals_arr: [LangTotal], move files: Vec<FileCount>, opts: 
     }
 }
 
-pub fn format_languages_list() -> str {
-    let names: Vec<str> = Vec.with_capacity<str>(RECOGNIZED_LANG_COUNT)
+pub fn format_languages_list(custom_langs: [CustomLang]) -> str {
+    let names: Vec<str> = Vec.with_capacity<str>(RECOGNIZED_LANG_COUNT + custom_langs.len)
     for i in 0..RECOGNIZED_LANG_COUNT {
         names.push(lang_from_index(i).to_s())
+    }
+    for ci in 0..custom_langs.len {
+        names.push(custom_langs[ci].name.clone())
     }
     names.sort_by(|a: str, b: str| -> std.Ordering { cmp_str_asc(a, b) })
     let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(2048u64)

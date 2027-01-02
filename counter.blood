@@ -782,10 +782,8 @@ priv fn count_general(data: [u8], cfg: CommentConfig) -> (Count, bool, bool) {
     (Count { code: lines - blank - comment, comment, blank, lines, bytes: n }, any_hi != 0u32, any_nul != 0u32)
 }
 
-/// Count lines using an explicit custom `CommentConfig` (used for `bloc.toml` custom languages).
-pub fn count_bytes_with_config(data: [u8], cfg: CommentConfig) -> Count {
-    if data.len == 0u64 { return Count.zero() }
-    let (c, saw_non_ascii, saw_nul) = count_general(data, cfg)
+@inline
+priv fn finalize_count(data: [u8], c: Count, saw_non_ascii: bool, saw_nul: bool) -> Count {
     if saw_nul { return Count.zero() }
     if saw_non_ascii {
         let valid: bool = try {
@@ -799,6 +797,13 @@ pub fn count_bytes_with_config(data: [u8], cfg: CommentConfig) -> Count {
     c
 }
 
+/// Count lines using an explicit custom `CommentConfig` (used for `bloc.toml` custom languages).
+pub fn count_bytes_with_config(data: [u8], cfg: CommentConfig) -> Count {
+    if data.len == 0u64 { return Count.zero() }
+    let (c, saw_non_ascii, saw_nul) = count_general(data, cfg)
+    finalize_count(data, c, saw_non_ascii, saw_nul)
+}
+
 /// Count lines, blank lines, comments, code, and bytes in `data` for `lang`.
 /// Returns Count.zero() if `data` contains NUL bytes (binary) or invalid UTF-8.
 pub fn count_bytes(data: [u8], lang: Lang) -> Count {
@@ -809,15 +814,5 @@ pub fn count_bytes(data: [u8], lang: Lang) -> Count {
         .SingleByte(marker) => count_single_1b_simd(data, marker),
         .General => count_general(data, comment_config_for_lang(lang)),
     }
-    if saw_nul { return Count.zero() }
-    if saw_non_ascii {
-        let valid: bool = try {
-            std.bytes.validate_utf8(data)?
-            true
-        } catch {
-            std.Malformed { .. } => false,
-        }
-        if !valid { return Count.zero() }
-    }
-    c
+    finalize_count(data, c, saw_non_ascii, saw_nul)
 }
